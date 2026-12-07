@@ -1,0 +1,1596 @@
+openapi: 3.1.0
+info:
+  title: MEDNEXUS Supply Coordination API
+  version: 1.0.0-locked
+  description: >
+    Locked Phase 0 API contract for MEDNEXUS v2.
+    Core workflow: Verified inventory -> deterministic intelligence -> human-authorised action.
+    All prototype facility, medicine, batch, consumption and coordinate records are simulated data.
+servers:
+  - url: http://localhost:8000
+    description: Local FastAPI modular monolith
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: System
+    description: Health, readiness and runtime mode
+  - name: Auth
+    description: Authentication and facility-scoped RBAC context
+  - name: Facilities
+    description: Authorised facilities, coordinates and map/list summaries
+  - name: Inventory
+    description: Verified batch stock, mutually exclusive buckets and movements
+  - name: Shortages
+    description: Deterministic coverage and shortage risk calculations
+  - name: Matching
+    description: Constrained geographic supply source discovery
+  - name: Simulator
+    description: Non-mutating deterministic disruption scenarios
+  - name: Transfers
+    description: Transactional transfer state machine (request -> approve -> dispatch -> receive)
+  - name: Audit
+    description: Immutable audit event trail
+  - name: Summaries
+    description: Optional plain-language summaries with deterministic fallback
+
+paths:
+  /api/health:
+    get:
+      tags: [System]
+      summary: Service and database health check
+      security: []
+      responses:
+        "200":
+          description: Service health status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate user and return bearer JWT with facility memberships
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Get authenticated user profile and facility-scoped roles
+      responses:
+        "200":
+          description: Current user context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/medicines:
+    get:
+      tags: [Inventory]
+      summary: List canonical medicines in the simulated catalogue
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Medicine list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MedicineListResponse"
+
+  /api/facilities:
+    get:
+      tags: [Facilities]
+      summary: List authorised network facilities and map coordinates
+      description: >
+        Exposed identically to both the interactive map and the accessible list view.
+        Coordinates use seeded Pune locations clearly flagged as simulated.
+      parameters:
+        - name: facility_type
+          in: query
+          schema:
+            $ref: "#/components/schemas/FacilityType"
+        - name: medicine_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: risk_level
+          in: query
+          schema:
+            $ref: "#/components/schemas/ShortageRiskLevel"
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Authorised facilities with map/list summaries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FacilityListResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/facilities/{facility_id}:
+    get:
+      tags: [Facilities]
+      summary: Retrieve detailed facility drawer payload
+      parameters:
+        - name: facility_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Facility detail with medicine availability and risk summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FacilityDetail"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/inventory:
+    get:
+      tags: [Inventory]
+      summary: Filter inventory batches by facility, medicine and status
+      parameters:
+        - name: facility_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: medicine_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/BatchStatus"
+        - name: verified
+          in: query
+          schema:
+            type: boolean
+        - name: expiring_within_days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: Paginated inventory batches with mutually exclusive stock buckets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryListResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/inventory/batches/{batch_id}/verify:
+    post:
+      tags: [Inventory]
+      summary: Record physical verification of a batch
+      parameters:
+        - name: batch_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchVerifyRequest"
+      responses:
+        "200":
+          description: Verified batch with updated stock buckets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchInventoryItem"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/inventory/batches/{batch_id}/movements:
+    get:
+      tags: [Inventory]
+      summary: List stock movement history for a batch
+      parameters:
+        - name: batch_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Stock movements ordered newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockMovementListResponse"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/shortages:
+    get:
+      tags: [Shortages]
+      summary: Return deterministic coverage and shortage risk per facility-medicine pair
+      parameters:
+        - name: facility_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: medicine_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: risk_level
+          in: query
+          schema:
+            $ref: "#/components/schemas/ShortageRiskLevel"
+      responses:
+        "200":
+          description: Shortage assessments sorted by urgency
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShortageListResponse"
+
+  /api/matching/sources:
+    get:
+      tags: [Matching]
+      summary: Find eligible and excluded supply sources for a destination facility and medicine
+      parameters:
+        - name: destination_facility_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: medicine_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: needed_quantity
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: max_distance_km
+          in: query
+          schema:
+            type: number
+            minimum: 1
+      responses:
+        "200":
+          description: Ranked eligible sources and explicitly explained excluded sources
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupplyMatchResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/simulations:
+    post:
+      tags: [Simulator]
+      summary: Run a deterministic disruption scenario without mutating live stock
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SimulationRequest"
+      responses:
+        "200":
+          description: Before/after shortage comparison and recovery recommendations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimulationResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/transfers:
+    get:
+      tags: [Transfers]
+      summary: List transfer requests within the caller's authorised facility scope
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/TransferStatus"
+        - name: source_facility_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: destination_facility_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: medicine_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Transfer list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferListResponse"
+    post:
+      tags: [Transfers]
+      summary: Create a transfer request
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferCreateRequest"
+      responses:
+        "201":
+          description: Transfer request created in requested state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRecord"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/transfers/{transfer_id}:
+    get:
+      tags: [Transfers]
+      summary: Get transfer details, reservations and state timeline
+      parameters:
+        - name: transfer_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Transfer detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRecord"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/transfers/{transfer_id}/approve:
+    post:
+      tags: [Transfers]
+      summary: Authorise a transfer and reserve source stock transactionally
+      parameters:
+        - name: transfer_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferApproveRequest"
+      responses:
+        "200":
+          description: Transfer approved and source stock reserved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRecord"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/transfers/{transfer_id}/reject:
+    post:
+      tags: [Transfers]
+      summary: Reject a requested transfer
+      parameters:
+        - name: transfer_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferRejectRequest"
+      responses:
+        "200":
+          description: Transfer rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRecord"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/transfers/{transfer_id}/dispatch:
+    post:
+      tags: [Transfers]
+      summary: Record dispatch of an approved transfer (does not increment recipient stock)
+      parameters:
+        - name: transfer_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferDispatchRequest"
+      responses:
+        "200":
+          description: Transfer dispatched
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRecord"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/transfers/{transfer_id}/receive:
+    post:
+      tags: [Transfers]
+      summary: Verify receipt and reconcile source/recipient inventory transactionally
+      parameters:
+        - name: transfer_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferReceiveRequest"
+      responses:
+        "200":
+          description: Transfer received and inventory reconciled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferRecord"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/audit:
+    get:
+      tags: [Audit]
+      summary: Read permitted audit events
+      parameters:
+        - name: entity_type
+          in: query
+          schema:
+            type: string
+        - name: entity_id
+          in: query
+          schema:
+            type: string
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: facility_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: Paginated audit trail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditListResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/summaries:
+    post:
+      tags: [Summaries]
+      summary: Generate optional plain-language summary of already-computed facts
+      description: >
+        Runs deterministically via templates when no LLM API key is configured.
+        Never mutates stock, approves transfers, or computes authoritative quantities.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SummaryRequest"
+      responses:
+        "200":
+          description: Plain-language operational summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryResponse"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    UnauthorizedError:
+      description: Authentication required or token invalid
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ForbiddenError:
+      description: Insufficient role or facility permission scope
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFoundError:
+      description: Requested resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ConflictError:
+      description: State transition, concurrency, or invariant conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ValidationError:
+      description: Request payload failed server-side validation
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+        request_id:
+          type: [string, "null"]
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+
+    HealthResponse:
+      type: object
+      required: [status, database, api_version, simulated_data, ai_mode]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        database:
+          type: string
+          enum: [connected, unavailable]
+        api_version:
+          type: string
+        simulated_data:
+          type: boolean
+        ai_mode:
+          type: string
+          enum: [deterministic, llm_enabled]
+
+    UserRole:
+      type: string
+      enum:
+        - pharmacist
+        - procurement_officer
+        - network_coordinator
+        - administrator
+
+    FacilityType:
+      type: string
+      enum:
+        - hospital
+        - medical_store
+        - warehouse
+
+    FacilityStatus:
+      type: string
+      enum:
+        - active
+        - inactive
+
+    BatchStatus:
+      type: string
+      enum:
+        - active
+        - quarantined
+        - recalled
+        - depleted
+
+    StockMovementType:
+      type: string
+      enum:
+        - receipt
+        - dispense
+        - adjustment
+        - verification
+        - quarantine
+        - recall
+        - transfer_dispatch
+        - transfer_receipt
+
+    CoverageState:
+      type: string
+      enum:
+        - computed
+        - no_consumption
+        - insufficient_data
+
+    ShortageRiskLevel:
+      type: string
+      enum:
+        - critical
+        - high
+        - watch
+        - healthy
+        - unknown
+
+    SimulationScenarioType:
+      type: string
+      enum:
+        - demand_spike
+        - supplier_delay
+        - batch_recall
+
+    TransferStatus:
+      type: string
+      enum:
+        - requested
+        - approved
+        - dispatched
+        - received
+        - rejected
+        - cancelled
+
+    ReservationStatus:
+      type: string
+      enum:
+        - active
+        - fulfilled
+        - released
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+
+    FacilityMembership:
+      type: object
+      required: [facility_id, facility_name, role, active]
+      properties:
+        facility_id:
+          type: string
+          format: uuid
+        facility_name:
+          type: string
+        role:
+          $ref: "#/components/schemas/UserRole"
+        active:
+          type: boolean
+
+    UserProfile:
+      type: object
+      required: [id, email, full_name, is_network_wide, memberships]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        full_name:
+          type: string
+        is_network_wide:
+          type: boolean
+        memberships:
+          type: array
+          items:
+            $ref: "#/components/schemas/FacilityMembership"
+
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, user]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          const: bearer
+        user:
+          $ref: "#/components/schemas/UserProfile"
+
+    Medicine:
+      type: object
+      required: [id, canonical_name, strength, dosage_form, unit]
+      properties:
+        id:
+          type: string
+          format: uuid
+        canonical_name:
+          type: string
+        strength:
+          type: string
+        dosage_form:
+          type: string
+        unit:
+          type: string
+
+    MedicineListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Medicine"
+        total:
+          type: integer
+
+    StockBuckets:
+      type: object
+      description: >
+        Mutually exclusive stock categories ordered:
+        expired -> quarantined -> reserved -> unverified -> usable.
+        Invariant: sum(all_buckets) == on_hand and usable >= 0.
+      required: [on_hand, expired, quarantined, reserved, unverified, usable]
+      properties:
+        on_hand:
+          type: integer
+          minimum: 0
+        expired:
+          type: integer
+          minimum: 0
+        quarantined:
+          type: integer
+          minimum: 0
+        reserved:
+          type: integer
+          minimum: 0
+        unverified:
+          type: integer
+          minimum: 0
+        usable:
+          type: integer
+          minimum: 0
+
+    FacilitySummary:
+      type: object
+      required:
+        - id
+        - name
+        - type
+        - address
+        - latitude
+        - longitude
+        - status
+        - simulated_location
+        - highest_risk_level
+        - total_usable_units
+        - active_shortage_count
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          $ref: "#/components/schemas/FacilityType"
+        address:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        status:
+          $ref: "#/components/schemas/FacilityStatus"
+        simulated_location:
+          type: boolean
+        last_verified_at:
+          type: [string, "null"]
+          format: date-time
+        highest_risk_level:
+          $ref: "#/components/schemas/ShortageRiskLevel"
+        total_usable_units:
+          type: integer
+          minimum: 0
+        active_shortage_count:
+          type: integer
+          minimum: 0
+
+    FacilityListResponse:
+      type: object
+      required: [items, total, simulated_data_notice]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FacilitySummary"
+        total:
+          type: integer
+        simulated_data_notice:
+          type: string
+
+    FacilityMedicineSummary:
+      type: object
+      required: [medicine, buckets, risk_level, coverage_state]
+      properties:
+        medicine:
+          $ref: "#/components/schemas/Medicine"
+        buckets:
+          $ref: "#/components/schemas/StockBuckets"
+        days_of_cover:
+          type: [number, "null"]
+        coverage_state:
+          $ref: "#/components/schemas/CoverageState"
+        risk_level:
+          $ref: "#/components/schemas/ShortageRiskLevel"
+
+    FacilityDetail:
+      allOf:
+        - $ref: "#/components/schemas/FacilitySummary"
+        - type: object
+          required: [medicine_summaries, expiring_batch_count]
+          properties:
+            medicine_summaries:
+              type: array
+              items:
+                $ref: "#/components/schemas/FacilityMedicineSummary"
+            expiring_batch_count:
+              type: integer
+              minimum: 0
+
+    BatchInventoryItem:
+      type: object
+      required:
+        - id
+        - facility_id
+        - facility_name
+        - medicine_id
+        - medicine_name
+        - batch_no
+        - expiry_date
+        - status
+        - buckets
+        - transferable_eligible
+      properties:
+        id:
+          type: string
+          format: uuid
+        facility_id:
+          type: string
+          format: uuid
+        facility_name:
+          type: string
+        medicine_id:
+          type: string
+          format: uuid
+        medicine_name:
+          type: string
+        batch_no:
+          type: string
+        expiry_date:
+          type: string
+          format: date
+        verified_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          $ref: "#/components/schemas/BatchStatus"
+        buckets:
+          $ref: "#/components/schemas/StockBuckets"
+        transferable_eligible:
+          type: boolean
+        ineligibility_reasons:
+          type: array
+          items:
+            type: string
+
+    InventoryListResponse:
+      type: object
+      required: [items, total, page, page_size, aggregate_buckets]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BatchInventoryItem"
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+        aggregate_buckets:
+          $ref: "#/components/schemas/StockBuckets"
+
+    BatchVerifyRequest:
+      type: object
+      required: [counted_on_hand]
+      properties:
+        counted_on_hand:
+          type: integer
+          minimum: 0
+        notes:
+          type: [string, "null"]
+          maxLength: 500
+
+    StockMovementRecord:
+      type: object
+      required: [id, batch_id, movement_type, quantity, actor_id, actor_name, timestamp]
+      properties:
+        id:
+          type: string
+          format: uuid
+        batch_id:
+          type: string
+          format: uuid
+        movement_type:
+          $ref: "#/components/schemas/StockMovementType"
+        quantity:
+          type: integer
+        actor_id:
+          type: string
+          format: uuid
+        actor_name:
+          type: string
+        notes:
+          type: [string, "null"]
+        timestamp:
+          type: string
+          format: date-time
+
+    StockMovementListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StockMovementRecord"
+        total:
+          type: integer
+
+    ShortageAssessment:
+      type: object
+      required:
+        - facility_id
+        - facility_name
+        - facility_type
+        - medicine_id
+        - medicine_name
+        - usable_stock
+        - average_daily_consumption
+        - coverage_state
+        - lead_time_days
+        - safety_buffer_days
+        - risk_level
+        - projected_gap_units
+        - risk_reason
+      properties:
+        facility_id:
+          type: string
+          format: uuid
+        facility_name:
+          type: string
+        facility_type:
+          $ref: "#/components/schemas/FacilityType"
+        medicine_id:
+          type: string
+          format: uuid
+        medicine_name:
+          type: string
+        usable_stock:
+          type: integer
+          minimum: 0
+        average_daily_consumption:
+          type: number
+          minimum: 0
+        days_of_cover:
+          type: [number, "null"]
+        coverage_state:
+          $ref: "#/components/schemas/CoverageState"
+        lead_time_days:
+          type: integer
+          minimum: 0
+        safety_buffer_days:
+          type: integer
+          minimum: 0
+        risk_level:
+          $ref: "#/components/schemas/ShortageRiskLevel"
+        projected_gap_units:
+          type: integer
+          minimum: 0
+        risk_reason:
+          type: string
+
+    ShortageListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShortageAssessment"
+        total:
+          type: integer
+
+    SupplySourceCandidate:
+      type: object
+      required:
+        - source_facility_id
+        - source_facility_name
+        - source_facility_type
+        - distance_km
+        - donor_usable_stock
+        - donor_protected_stock
+        - safe_transferable_qty
+        - eligible
+        - explainable_factors
+        - exclusion_reasons
+      properties:
+        source_facility_id:
+          type: string
+          format: uuid
+        source_facility_name:
+          type: string
+        source_facility_type:
+          $ref: "#/components/schemas/FacilityType"
+        distance_km:
+          type: number
+          minimum: 0
+        donor_usable_stock:
+          type: integer
+          minimum: 0
+        donor_protected_stock:
+          type: integer
+          minimum: 0
+        safe_transferable_qty:
+          type: integer
+          minimum: 0
+        earliest_expiry_date:
+          type: [string, "null"]
+          format: date
+        expiry_margin_days:
+          type: [integer, "null"]
+        eligible:
+          type: boolean
+        explainable_factors:
+          type: array
+          items:
+            type: string
+        exclusion_reasons:
+          type: array
+          items:
+            type: string
+
+    SupplyMatchResponse:
+      type: object
+      required:
+        - destination_facility_id
+        - medicine_id
+        - recipient_gap_units
+        - eligible_sources
+        - excluded_sources
+      properties:
+        destination_facility_id:
+          type: string
+          format: uuid
+        medicine_id:
+          type: string
+          format: uuid
+        recipient_gap_units:
+          type: integer
+          minimum: 0
+        eligible_sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/SupplySourceCandidate"
+        excluded_sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/SupplySourceCandidate"
+
+    SimulationRequest:
+      type: object
+      required: [scenario_type]
+      properties:
+        scenario_type:
+          $ref: "#/components/schemas/SimulationScenarioType"
+        facility_id:
+          type: [string, "null"]
+          format: uuid
+        medicine_id:
+          type: [string, "null"]
+          format: uuid
+        demand_multiplier:
+          type: [number, "null"]
+          minimum: 1.0
+          maximum: 10.0
+        supplier_delay_days:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 90
+        recalled_batch_id:
+          type: [string, "null"]
+          format: uuid
+
+    SimulationFacilityDelta:
+      type: object
+      required: [facility_id, facility_name, medicine_id, medicine_name, before, after]
+      properties:
+        facility_id:
+          type: string
+          format: uuid
+        facility_name:
+          type: string
+        medicine_id:
+          type: string
+          format: uuid
+        medicine_name:
+          type: string
+        before:
+          $ref: "#/components/schemas/ShortageAssessment"
+        after:
+          $ref: "#/components/schemas/ShortageAssessment"
+
+    RecoveryRecommendation:
+      type: object
+      required:
+        - destination_facility_id
+        - destination_facility_name
+        - source_facility_id
+        - source_facility_name
+        - medicine_id
+        - medicine_name
+        - recommended_qty
+        - distance_km
+        - rationale
+      properties:
+        destination_facility_id:
+          type: string
+          format: uuid
+        destination_facility_name:
+          type: string
+        source_facility_id:
+          type: string
+          format: uuid
+        source_facility_name:
+          type: string
+        medicine_id:
+          type: string
+          format: uuid
+        medicine_name:
+          type: string
+        recommended_qty:
+          type: integer
+          minimum: 1
+        distance_km:
+          type: number
+          minimum: 0
+        rationale:
+          type: string
+
+    SimulationResponse:
+      type: object
+      required:
+        - scenario_type
+        - mutates_live_stock
+        - affected_deltas
+        - recovery_recommendations
+        - excluded_due_to_scenario
+      properties:
+        scenario_type:
+          $ref: "#/components/schemas/SimulationScenarioType"
+        mutates_live_stock:
+          type: boolean
+          const: false
+        affected_deltas:
+          type: array
+          items:
+            $ref: "#/components/schemas/SimulationFacilityDelta"
+        recovery_recommendations:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecoveryRecommendation"
+        excluded_due_to_scenario:
+          type: array
+          items:
+            type: string
+
+    TransferCreateRequest:
+      type: object
+      required: [source_facility_id, destination_facility_id, medicine_id, requested_qty]
+      properties:
+        source_facility_id:
+          type: string
+          format: uuid
+        destination_facility_id:
+          type: string
+          format: uuid
+        medicine_id:
+          type: string
+          format: uuid
+        requested_qty:
+          type: integer
+          minimum: 1
+        reason:
+          type: [string, "null"]
+          maxLength: 500
+
+    TransferApproveRequest:
+      type: object
+      required: [approved_qty]
+      properties:
+        approved_qty:
+          type: integer
+          minimum: 1
+        notes:
+          type: [string, "null"]
+          maxLength: 500
+
+    TransferRejectRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    TransferDispatchRequest:
+      type: object
+      properties:
+        dispatch_reference:
+          type: [string, "null"]
+          maxLength: 120
+        notes:
+          type: [string, "null"]
+          maxLength: 500
+
+    TransferReceiveRequest:
+      type: object
+      required: [received_qty]
+      properties:
+        received_qty:
+          type: integer
+          minimum: 1
+        notes:
+          type: [string, "null"]
+          maxLength: 500
+
+    ReservationSummary:
+      type: object
+      required: [id, batch_id, batch_no, expiry_date, quantity, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        batch_id:
+          type: string
+          format: uuid
+        batch_no:
+          type: string
+        expiry_date:
+          type: string
+          format: date
+        quantity:
+          type: integer
+          minimum: 1
+        status:
+          $ref: "#/components/schemas/ReservationStatus"
+
+    TransferTimelineEvent:
+      type: object
+      required: [status, actor_id, actor_name, timestamp]
+      properties:
+        status:
+          $ref: "#/components/schemas/TransferStatus"
+        actor_id:
+          type: string
+          format: uuid
+        actor_name:
+          type: string
+        notes:
+          type: [string, "null"]
+        timestamp:
+          type: string
+          format: date-time
+
+    TransferRecord:
+      type: object
+      required:
+        - id
+        - source_facility_id
+        - source_facility_name
+        - destination_facility_id
+        - destination_facility_name
+        - medicine_id
+        - medicine_name
+        - requested_qty
+        - status
+        - requested_by_id
+        - requested_by_name
+        - created_at
+        - updated_at
+        - reservations
+        - timeline
+      properties:
+        id:
+          type: string
+          format: uuid
+        source_facility_id:
+          type: string
+          format: uuid
+        source_facility_name:
+          type: string
+        destination_facility_id:
+          type: string
+          format: uuid
+        destination_facility_name:
+          type: string
+        medicine_id:
+          type: string
+          format: uuid
+        medicine_name:
+          type: string
+        requested_qty:
+          type: integer
+          minimum: 1
+        approved_qty:
+          type: [integer, "null"]
+          minimum: 1
+        received_qty:
+          type: [integer, "null"]
+          minimum: 1
+        status:
+          $ref: "#/components/schemas/TransferStatus"
+        reason:
+          type: [string, "null"]
+        requested_by_id:
+          type: string
+          format: uuid
+        requested_by_name:
+          type: string
+        approved_by_id:
+          type: [string, "null"]
+          format: uuid
+        approved_by_name:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        reservations:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReservationSummary"
+        timeline:
+          type: array
+          items:
+            $ref: "#/components/schemas/TransferTimelineEvent"
+
+    TransferListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TransferRecord"
+        total:
+          type: integer
+
+    AuditEventRecord:
+      type: object
+      required: [id, actor_id, actor_name, actor_role, action, entity_type, entity_id, timestamp]
+      properties:
+        id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+        actor_name:
+          type: string
+        actor_role:
+          type: string
+        action:
+          type: string
+        entity_type:
+          type: string
+        entity_id:
+          type: string
+        facility_id:
+          type: [string, "null"]
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        before_state:
+          type: [object, "null"]
+          additionalProperties: true
+        after_state:
+          type: [object, "null"]
+          additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+
+    AuditListResponse:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEventRecord"
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    SummaryRequest:
+      type: object
+      required: [context_type, entity_id]
+      properties:
+        context_type:
+          type: string
+          enum: [shortage, simulation, transfer]
+        entity_id:
+          type: string
+
+    SummaryResponse:
+      type: object
+      required: [source, cached, summary_text]
+      properties:
+        source:
+          type: string
+          enum: [deterministic_template, llm]
+        cached:
+          type: boolean
+        summary_text:
+          type: string

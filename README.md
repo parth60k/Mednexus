@@ -1,0 +1,114 @@
+# MEDNEXUS v2
+
+> **Verified inventory → deterministic intelligence → human-authorised action.**
+
+MEDNEXUS is a healthcare supply coordination prototype for a simulated network of hospitals, medical stores, and warehouses (seeded with simulated Pune coordinates). It separates reported stock from deployable stock, detects shortages deterministically, discovers eligible nearby supply sources while protecting donor safety stock, models disruptions without mutating live stock, and executes audited transfers.
+
+> **Simulated Data Notice:** All facility, medicine, batch, consumption, and geographic coordinate data in this repository is synthetic and strictly for prototype demonstration. No real hospital or patient data is used.
+
+---
+
+## Repository Structure
+
+```text
+.
+├── contracts/
+│   └── openapi.yaml              # Locked Phase 0 OpenAPI 3.1 contract (v1.0.0-locked)
+├── backend/
+│   ├── pyproject.toml            # FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, Ruff, Mypy, Pytest
+│   ├── alembic/                  # PostgreSQL migrations (Phase 1)
+│   ├── app/
+│   │   ├── contracts/            # Locked Pydantic v2 schemas mirroring openapi.yaml
+│   │   └── modules/              # Modular monolith domain boundaries
+│   │       ├── auth/
+│   │       ├── inventory/
+│   │       ├── shortages/
+│   │       ├── matching/
+│   │       ├── simulator/
+│   │       ├── transfers/
+│   │       └── audit/
+│   └── tests/                    # Unit, API, permission, invariant & concurrency tests
+├── frontend/
+│   ├── package.json              # React + TypeScript + Vite + Leaflet tooling
+│   ├── tsconfig.json
+│   └── src/
+│       ├── contracts/api.ts      # Locked TypeScript API types & route constants
+│       ├── styles/
+│       │   ├── public.css        # Editorial landing page tokens (isolated)
+│       │   └── app.css           # Enterprise application tokens (isolated)
+│       ├── public/               # Editorial landing page (Phase 6)
+│       └── app/                  # Authenticated enterprise application (Phase 6)
+├── docs/
+│   ├── BRANCHING_AND_OWNERSHIP.md
+│   └── spec/                     # MEDNEXUS v2 PRD, Architecture, Design/UX, and Phases PDFs
+├── docker-compose.yml            # Local PostgreSQL 16 database
+└── .env.example                  # Environment variable template
+```
+
+---
+
+## Locked API Contracts (Phase 0)
+
+All endpoints live under `/api` and are locked at `1.0.0-locked` across three synchronized files:
+1. [`contracts/openapi.yaml`](contracts/openapi.yaml)
+2. [`backend/app/contracts/schemas.py`](backend/app/contracts/schemas.py)
+3. [`frontend/src/contracts/api.ts`](frontend/src/contracts/api.ts)
+
+Core invariants enforced by contract:
+- **Mutually exclusive stock buckets** (`expired → quarantined → reserved → unverified → usable`): `usable >= 0` and `sum(all_buckets) == on_hand`.
+- **Zero-consumption safety**: `days_of_cover` returns `null` with `coverage_state = "no_consumption"` / `"insufficient_data"` instead of dividing by zero.
+- **Non-mutating simulator**: `POST /api/simulations` always returns `mutates_live_stock: false`.
+- **Transactional transfers**: `POST /api/transfers/{id}/approve` reserves stock inside a DB transaction; `dispatch` does not increment recipient stock; `receive` performs verified reconciliation.
+- **Zero-LLM default**: `LLM_PROVIDER=none` runs all summaries via deterministic templates; LLM never performs arithmetic, matching, or approvals.
+
+---
+
+## Local Setup
+
+### 1. Environment
+```bash
+cp .env.example .env
+```
+Edit `.env` if needed. Leave `LLM_API_KEY` empty to run in default zero-LLM deterministic mode.
+
+### 2. Database (PostgreSQL)
+```bash
+docker compose up -d postgres
+```
+
+### 3. Backend (FastAPI — implemented in Phase 1+)
+```bash
+cd backend
+python -m venv .venv
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# macOS/Linux:        source .venv/bin/activate
+pip install -e ".[dev]"
+
+# Migrations & seed (added in Phase 1)
+alembic upgrade head
+python -m app.seed
+
+# Run API server
+uvicorn app.main:app --reload --port 8000
+
+# Quality & tests
+ruff check .
+mypy app
+pytest
+```
+
+### 4. Frontend (React + TypeScript — implemented in Phase 6)
+```bash
+cd frontend
+npm install
+npm run dev
+npm run typecheck
+npm run lint
+```
+
+---
+
+## Documentation & Governance
+
+- [Branching Strategy, Scope & File Ownership](docs/BRANCHING_AND_OWNERSHIP.md)
+- [MEDNEXUS v2 Specification PDFs](docs/spec/)
