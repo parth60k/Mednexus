@@ -267,7 +267,7 @@ export function SupplyMatchingPage({
       )}
 
       {result && !loading && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+        <div className="matching-grid">
           <section className="panel-card" aria-label="Eligible supply sources">
             <div className="panel-header">
               <h2 className="panel-title">

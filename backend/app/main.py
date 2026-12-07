@@ -19,6 +19,7 @@ from app.modules.inventory.router import inventory_router, medicines_router
 from app.modules.matching.router import router as matching_router
 from app.modules.shortages.router import router as shortages_router
 from app.modules.simulator.router import router as simulator_router
+from app.modules.summaries.router import router as summaries_router
 from app.modules.transfers.router import router as transfers_router
 
 
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(matching_router, prefix=settings.api_prefix)
     app.include_router(simulator_router, prefix=settings.api_prefix)
     app.include_router(transfers_router, prefix=settings.api_prefix)
+    app.include_router(summaries_router, prefix=settings.api_prefix)
     app.include_router(audit_router, prefix=settings.api_prefix)
 
     return app

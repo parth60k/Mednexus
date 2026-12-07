@@ -163,6 +163,18 @@ export function AppRoutes() {
     };
   }, [token, user]);
 
+  useEffect(() => {
+    const onUnauthorized = () => {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      setToken(null);
+      setUser(null);
+      setSessionNotice("Your session has expired. Please sign in again.");
+      navigate("/login", { replace: true });
+    };
+    window.addEventListener("mednexus:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("mednexus:unauthorized", onUnauthorized);
+  }, [navigate]);
+
   const handleAuthenticated = (session: LoginResponse) => {
     sessionStorage.setItem(TOKEN_STORAGE_KEY, session.access_token);
     setToken(session.access_token);

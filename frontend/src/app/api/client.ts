@@ -74,6 +74,9 @@ async function requestJson<T>(
     } catch {
       // keep default safe error message
     }
+    if (response.status === 401 && token && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("mednexus:unauthorized"));
+    }
     throw new ApiClientError(response.status, code, message);
   }
 

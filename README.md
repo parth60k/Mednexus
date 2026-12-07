@@ -92,6 +92,7 @@ All seeded accounts use password `DemoPass123!`:
 - `POST /api/transfers/{transfer_id}/dispatch` — donor-side full dispatch (deducts source `on_hand` and fulfills reservation; **never** increases recipient inventory)
 - `POST /api/transfers/{transfer_id}/receive` — recipient-side verified receipt (reconciles only confirmed `received_qty` into recipient inventory while preserving source batch number & expiry provenance)
 - `GET /api/audit` — facility-scoped immutable audit event trail
+- `POST /api/summaries` — optional deterministic template summary of pre-computed facts (zero-LLM default, cached, RBAC-scoped)
 
 ### Transfer Lifecycle, RBAC & Golden-Path Demo (Phase 5)
 - **State Machine:** `requested → approved → dispatched → received` (or `requested → rejected`). Every transition is validated server-side and writes an atomic `AuditEvent` in the same database transaction.
@@ -129,6 +130,17 @@ All seeded accounts use password `DemoPass123!`:
   - `/app/transfers` — Role-specific lifecycle actions (approve/reject, dispatch, confirm receipt) and audit timeline.
   - `/app/audit` — Filterable immutable historical audit log.
 - **Demo Mode Guard:** Quick-fill demo credentials on `/login` only render when `VITE_APP_MODE=simulated` (default for local prototype) and include an explicit demo-mode warning.
+
+### Deployment & Production Hardening (Phase 7)
+- **Container Images:**
+  - [backend/Dockerfile](backend/Dockerfile) — runs `alembic upgrade head` automatically before starting Uvicorn on `$PORT` (default `8000`).
+  - [frontend/Dockerfile](frontend/Dockerfile) + [frontend/nginx.conf](frontend/nginx.conf) — multi-stage static Vite production build (`VITE_APP_MODE=production` by default so demo quick-login is disabled) served via Nginx with SPA route fallback.
+- **Required Production Environment Variables:**
+  - Backend: `APP_ENV=production`, `DATABASE_URL` (non-default password), `JWT_SECRET_KEY` (≥ 32 chars, non-placeholder), `CORS_ORIGINS` (explicit deployed frontend origin, never `*`), `LLM_PROVIDER=none` (default zero-LLM mode). Startup fails fast if any production security guard is violated.
+  - Frontend build args: `VITE_API_BASE_URL=https://<your-api-host>/api`, `VITE_APP_MODE=production`.
+- **Auth Storage Note:** Prototype stores bearer JWTs in `sessionStorage` with automatic `401` expiry redirect; production deployments should migrate to `HttpOnly; Secure; SameSite=Lax` cookies with CSRF protection.
+- **Demo Reset (Local/Simulated DB Only):** `python -m app.seed --reset` clears and re-seeds the deterministic Pune dataset and is explicitly blocked when `APP_ENV=production`.
+- **Demo Script:** See [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) for the full 90–120 second presenter walkthrough and judge Q&A.
 
 ### Known Limitations
 - All facility, medicine, batch, consumption, and Pune coordinate records are synthetic prototype data.

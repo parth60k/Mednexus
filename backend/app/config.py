@@ -1,4 +1,4 @@
-"""Application settings loaded from environment variables."""
+"""Application settings loaded from environment variables with production safety guards."""
 
 from __future__ import annotations
 
@@ -6,9 +6,17 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+
+_INSECURE_JWT_PLACEHOLDERS = {
+    "dev-only-change-in-production-mednexus-secret",
+    "replace-with-a-long-random-secret-key",
+    "changeme",
+    "secret",
+}
 
 
 class Settings(BaseSettings):
@@ -35,6 +43,31 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = ""
     llm_max_output_tokens: int = 300
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> Settings:
+        if self.app_env.lower() == "production":
+            if (
+                not self.jwt_secret_key
+                or self.jwt_secret_key in _INSECURE_JWT_PLACEHOLDERS
+                or len(self.jwt_secret_key) < 32
+            ):
+                raise ValueError(
+                    "Production startup blocked: JWT_SECRET_KEY must be a non-placeholder "
+                    "secret of at least 32 characters."
+                )
+            origins = self.cors_origin_list
+            if not origins or any(o == "*" for o in origins):
+                raise ValueError(
+                    "Production startup blocked: CORS_ORIGINS must specify explicit origins "
+                    "and must not contain '*'."
+                )
+            if "mednexus_dev_change_me" in self.database_url:
+                raise ValueError(
+                    "Production startup blocked: DATABASE_URL must not use "
+                    "the default dev password."
+                )
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

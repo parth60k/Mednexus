@@ -4,7 +4,9 @@ import type { LoginResponse } from "@contracts/api";
 import { ShieldCheck } from "lucide-react";
 import { apiClient, ApiClientError } from "../api/client";
 
-const IS_DEMO_MODE = (import.meta.env.VITE_APP_MODE ?? "simulated") === "simulated";
+const IS_DEMO_MODE =
+  import.meta.env.VITE_APP_MODE === "simulated" ||
+  (import.meta.env.DEV && import.meta.env.VITE_APP_MODE !== "production");
 
 const DEMO_ACCOUNTS = [
   { label: "Network Coordinator (All Pune Facilities)", email: "coordinator@mednexus.demo" },

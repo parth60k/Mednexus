@@ -234,9 +234,10 @@ def list_transfers(
     if medicine_id is not None:
         stmt = stmt.where(Transfer.medicine_id == medicine_id)
 
-    rows = db.scalars(stmt.order_by(desc(Transfer.created_at), desc(Transfer.id))).all()
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(desc(Transfer.created_at), desc(Transfer.id)).limit(200)).all()
     items = _hydrate_transfers(db, list(rows))
-    return TransferListResponse(items=items, total=len(items))
+    return TransferListResponse(items=items, total=int(total))
 
 
 def get_transfer(db: Session, ctx: AuthContext, transfer_id: UUID) -> TransferRecord:

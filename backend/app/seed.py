@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db.models import (
     AuditEvent,
     Batch,
@@ -38,6 +39,10 @@ def det_uuid(key: str) -> uuid.UUID:
 
 
 def reset_database(db: Session) -> None:
+    if get_settings().app_env.lower() == "production":
+        raise RuntimeError(
+            "Destructive database reset is prohibited when APP_ENV=production."
+        )
     db.execute(delete(AuditEvent))
     db.execute(delete(Reservation))
     db.execute(delete(Transfer))
