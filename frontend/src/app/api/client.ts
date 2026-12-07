@@ -1,4 +1,8 @@
 import type {
+  AuditListResponse,
+  BatchInventoryItem,
+  BatchStatus,
+  BatchVerifyRequest,
   ErrorResponse,
   FacilityDetail,
   FacilityListResponse,
@@ -11,6 +15,7 @@ import type {
   ShortageRiskLevel,
   SimulationRequest,
   SimulationResponse,
+  StockMovementListResponse,
   SupplyMatchResponse,
   TransferApproveRequest,
   TransferCreateRequest,
@@ -117,13 +122,105 @@ export const apiClient = {
     );
   },
 
-  getShortages(token: string): Promise<ShortageListResponse> {
-    return requestJson<ShortageListResponse>(API_ROUTES.shortages, { method: "GET" }, token);
+  getShortages(
+    token: string,
+    filters: {
+      facility_id?: string;
+      medicine_id?: string;
+      risk_level?: ShortageRiskLevel | "";
+    } = {},
+  ): Promise<ShortageListResponse> {
+    const qs = new URLSearchParams();
+    if (filters.facility_id) qs.set("facility_id", filters.facility_id);
+    if (filters.medicine_id) qs.set("medicine_id", filters.medicine_id);
+    if (filters.risk_level) qs.set("risk_level", filters.risk_level);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<ShortageListResponse>(
+      `${API_ROUTES.shortages}${suffix}`,
+      { method: "GET" },
+      token,
+    );
   },
 
-  getInventory(token: string, pageSize = 100): Promise<InventoryListResponse> {
+  getInventory(
+    token: string,
+    filtersOrPageSize:
+      | number
+      | {
+          facility_id?: string;
+          medicine_id?: string;
+          status?: BatchStatus | "";
+          verified?: boolean;
+          expiring_within_days?: number;
+          search?: string;
+          page?: number;
+          page_size?: number;
+        } = 100,
+  ): Promise<InventoryListResponse> {
+    const qs = new URLSearchParams();
+    if (typeof filtersOrPageSize === "number") {
+      qs.set("page_size", String(filtersOrPageSize));
+    } else {
+      if (filtersOrPageSize.facility_id) qs.set("facility_id", filtersOrPageSize.facility_id);
+      if (filtersOrPageSize.medicine_id) qs.set("medicine_id", filtersOrPageSize.medicine_id);
+      if (filtersOrPageSize.status) qs.set("status", filtersOrPageSize.status);
+      if (filtersOrPageSize.verified !== undefined) {
+        qs.set("verified", String(filtersOrPageSize.verified));
+      }
+      if (filtersOrPageSize.expiring_within_days !== undefined) {
+        qs.set("expiring_within_days", String(filtersOrPageSize.expiring_within_days));
+      }
+      if (filtersOrPageSize.search && filtersOrPageSize.search.trim()) {
+        qs.set("search", filtersOrPageSize.search.trim());
+      }
+      if (filtersOrPageSize.page) qs.set("page", String(filtersOrPageSize.page));
+      qs.set("page_size", String(filtersOrPageSize.page_size ?? 25));
+    }
     return requestJson<InventoryListResponse>(
-      `${API_ROUTES.inventory}?page_size=${pageSize}`,
+      `${API_ROUTES.inventory}?${qs.toString()}`,
+      { method: "GET" },
+      token,
+    );
+  },
+
+  verifyBatch(
+    token: string,
+    batchId: string,
+    payload: BatchVerifyRequest,
+  ): Promise<BatchInventoryItem> {
+    return requestJson<BatchInventoryItem>(
+      API_ROUTES.verifyBatch(batchId),
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    );
+  },
+
+  getBatchMovements(token: string, batchId: string): Promise<StockMovementListResponse> {
+    return requestJson<StockMovementListResponse>(
+      API_ROUTES.batchMovements(batchId),
+      { method: "GET" },
+      token,
+    );
+  },
+
+  getAuditEvents(
+    token: string,
+    filters: {
+      entity_type?: string;
+      action?: string;
+      facility_id?: string;
+      page?: number;
+      page_size?: number;
+    } = {},
+  ): Promise<AuditListResponse> {
+    const qs = new URLSearchParams();
+    if (filters.entity_type) qs.set("entity_type", filters.entity_type);
+    if (filters.action) qs.set("action", filters.action);
+    if (filters.facility_id) qs.set("facility_id", filters.facility_id);
+    if (filters.page) qs.set("page", String(filters.page));
+    qs.set("page_size", String(filters.page_size ?? 25));
+    return requestJson<AuditListResponse>(
+      `${API_ROUTES.audit}?${qs.toString()}`,
       { method: "GET" },
       token,
     );

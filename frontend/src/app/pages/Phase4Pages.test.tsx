@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../api/client";
 import { SimulatorPage } from "./SimulatorPage";
@@ -102,7 +103,11 @@ describe("Phase 4 Pages: SupplyMatchingPage & SimulatorPage", () => {
       ],
     });
 
-    render(<SupplyMatchingPage token="test-token" />);
+    render(
+      <MemoryRouter>
+        <SupplyMatchingPage token="test-token" />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Find Eligible Sources/i })).not.toBeDisabled();

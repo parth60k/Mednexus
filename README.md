@@ -117,6 +117,24 @@ All seeded accounts use password `DemoPass123!`:
 - Environment variable: `VITE_API_BASE_URL` (defaults to Vite `/api` proxy → `http://localhost:8000` during local dev; see `.env.example`).
 - **Simulated Data Disclaimer:** All facilities, coordinates, stock levels, and consumption rates are synthetic Pune prototype data and do not represent real hospitals or live availability.
 
+### Product UI & Routes (Phase 6)
+- **Public Editorial Landing Page (`/`):** Isolated warm-editorial visual system (`frontend/src/styles/public.css` scoped under `.public-site`) featuring documentary healthcare logistics photography, problem framing, 4-step workflow, platform capabilities, and human-oversight guarantee.
+- **Enterprise Application (`/app/*`, protected):** Clean, information-dense enterprise UI (`frontend/src/styles/app.css`) with `BrowserRouter` routes, `sessionStorage` JWT persistence, session-expiry handling, and 8 screens:
+  - `/app/overview` — Live KPIs (facilities, active shortages, pending/in-flight transfers), medicines requiring attention, network status, and recent audit events.
+  - `/app/map` — Synchronised Pune Leaflet map + accessible facility directory + live `FacilityDrawer`.
+  - `/app/inventory` — Reconciled batch table, mutually exclusive stock buckets, pharmacist/admin batch verification with discrepancy logging, and movement history.
+  - `/app/shortages` — Urgency-sorted shortage assessments with explainable risk reasons and one-click navigation into Supply Matching.
+  - `/app/matching` — Eligible vs. excluded donor discovery with safe transferable quantities and transfer request submission.
+  - `/app/simulator` — Non-mutating `demand_spike`, `supplier_delay`, and `batch_recall` projections.
+  - `/app/transfers` — Role-specific lifecycle actions (approve/reject, dispatch, confirm receipt) and audit timeline.
+  - `/app/audit` — Filterable immutable historical audit log.
+- **Demo Mode Guard:** Quick-fill demo credentials on `/login` only render when `VITE_APP_MODE=simulated` (default for local prototype) and include an explicit demo-mode warning.
+
+### Known Limitations
+- All facility, medicine, batch, consumption, and Pune coordinate records are synthetic prototype data.
+- Full dispatch only (partial receipt is supported and reconciled with explicit discrepancy logging); transfer cancellation is not part of `v1.0.0-locked` (rejection is supported on `requested` transfers).
+- Distances are deterministic straight-line Haversine kilometres with a conservative 14-day expiry margin; live road routing and external hospital ERP/EHR integrations are out of scope.
+
 ### 1. Environment
 ```bash
 cp .env.example .env

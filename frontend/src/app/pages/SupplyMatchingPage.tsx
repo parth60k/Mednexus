@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import type {
   FacilitySummary,
   Medicine,
@@ -16,13 +17,18 @@ export function SupplyMatchingPage({
   token: string;
   onTransferCreated?: (transferId: string) => void;
 }) {
+  const [searchParams] = useSearchParams();
+  const initialFacility = searchParams.get("facility") ?? "";
+  const initialMedicine = searchParams.get("medicine") ?? "";
+  const initialQty = searchParams.get("qty") ?? "";
+
   const [facilities, setFacilities] = useState<FacilitySummary[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [shortages, setShortages] = useState<ShortageAssessment[]>([]);
 
-  const [destinationId, setDestinationId] = useState("");
-  const [medicineId, setMedicineId] = useState("");
-  const [neededQty, setNeededQty] = useState("");
+  const [destinationId, setDestinationId] = useState(initialFacility);
+  const [medicineId, setMedicineId] = useState(initialMedicine);
+  const [neededQty, setNeededQty] = useState(initialQty);
   const [maxDistanceKm, setMaxDistanceKm] = useState("");
 
   const [result, setResult] = useState<SupplyMatchResponse | null>(null);
@@ -48,15 +54,20 @@ export function SupplyMatchingPage({
         setFacilities(facRes.items);
         setMedicines(medRes.items);
         setShortages(shortRes.items);
-        const topShortage = shortRes.items.find(
-          (s) => s.risk_level === "critical" || s.risk_level === "high",
-        );
-        if (topShortage) {
-          setDestinationId(topShortage.facility_id);
-          setMedicineId(topShortage.medicine_id);
-        } else if (facRes.items[0] && medRes.items[0]) {
-          setDestinationId(facRes.items[0].id);
-          setMedicineId(medRes.items[0].id);
+        if (initialFacility && initialMedicine) {
+          setDestinationId(initialFacility);
+          setMedicineId(initialMedicine);
+        } else {
+          const topShortage = shortRes.items.find(
+            (s) => s.risk_level === "critical" || s.risk_level === "high",
+          );
+          if (topShortage) {
+            setDestinationId(topShortage.facility_id);
+            setMedicineId(topShortage.medicine_id);
+          } else if (facRes.items[0] && medRes.items[0]) {
+            setDestinationId(facRes.items[0].id);
+            setMedicineId(medRes.items[0].id);
+          }
         }
       })
       .catch((err) => {
@@ -71,7 +82,7 @@ export function SupplyMatchingPage({
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, initialFacility, initialMedicine]);
 
   async function handleRunMatch(event?: FormEvent) {
     event?.preventDefault();
