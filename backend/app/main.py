@@ -14,6 +14,7 @@ from app.db.session import check_database_connection
 from app.errors import register_exception_handlers
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
+from app.modules.facilities.router import router as facilities_router
 from app.modules.inventory.router import inventory_router, medicines_router
 from app.modules.shortages.router import router as shortages_router
 
@@ -62,6 +63,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(auth_router, prefix=settings.api_prefix)
+    app.include_router(facilities_router, prefix=settings.api_prefix)
     app.include_router(medicines_router, prefix=settings.api_prefix)
     app.include_router(inventory_router, prefix=settings.api_prefix)
     app.include_router(shortages_router, prefix=settings.api_prefix)

@@ -490,12 +490,12 @@ def test_shortages_api_returns_expected_seed_risks(client: TestClient) -> None:
     assert items[0]["risk_level"] == "critical"
 
     by_pair = {(i["facility_name"], i["medicine_name"]): i for i in items}
-    sahyadri_ins = by_pair[("Sahyadri Metro General Hospital", "Insulin Glargine")]
+    sahyadri_ins = by_pair[("Deccan Metro General Hospital", "Insulin Glargine")]
     assert sahyadri_ins["risk_level"] == "critical"
     assert sahyadri_ins["usable_stock"] == 35
     assert sahyadri_ins["days_of_cover"] == pytest.approx(2.33, abs=0.02)
 
-    sahyadri_cef = by_pair[("Sahyadri Metro General Hospital", "Ceftriaxone Sodium")]
+    sahyadri_cef = by_pair[("Deccan Metro General Hospital", "Ceftriaxone Sodium")]
     assert sahyadri_cef["risk_level"] == "critical"
     assert sahyadri_cef["days_of_cover"] == pytest.approx(4.5, abs=0.02)
 

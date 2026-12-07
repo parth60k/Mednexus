@@ -68,7 +68,7 @@ def seed_database(db: Session, *, reset: bool = False) -> dict[str, int]:
     facilities_spec = [
         (
             "fac-sahyadri",
-            "Sahyadri Metro General Hospital",
+            "Deccan Metro General Hospital",
             "hospital",
             "Deccan Gymkhana, Pune 411004 (Simulated)",
             18.5167,

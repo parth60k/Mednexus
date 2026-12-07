@@ -73,15 +73,24 @@ All seeded accounts use password `DemoPass123!`:
 - `procurement.chakan@mednexus.demo` — `procurement_officer` (scoped to Chakan Central Medical Warehouse)
 - `pharmacist.aundh@mednexus.demo` — `pharmacist` (scoped to Aundh Community Hospital)
 
-### Implemented API Endpoints (Phases 1–2)
+### Implemented API Endpoints (Phases 1–3)
 - `GET /api/health` — service, DB readiness, and AI mode (`deterministic`)
 - `POST /api/auth/login` & `GET /api/auth/me` — JWT auth and facility-scoped memberships
+- `GET /api/facilities` — facility-scoped geographic discovery list with simulated Pune coordinates, Phase 2 reconciled usable stock, risk levels, and filters (`facility_type`, `medicine_id`, `risk_level`, `search`)
+- `GET /api/facilities/{facility_id}` — facility detail drawer payload with per-medicine mutually exclusive `StockBuckets`, days-of-cover, verification freshness, and expiring batch count
 - `GET /api/medicines` — canonical medicine catalogue
 - `GET /api/inventory` — paginated batch inventory with mutually exclusive `StockBuckets` (`facility_id`, `medicine_id`, `status`, `verified`, `expiring_within_days`, `search`)
 - `POST /api/inventory/batches/{batch_id}/verify` — pharmacist/admin physical verification with explicit discrepancy adjustment & audit event
 - `GET /api/inventory/batches/{batch_id}/movements` — batch stock movement history
 - `GET /api/shortages` — deterministic days-of-cover, lead-time/safety-buffer risk levels, and explicit `no_consumption`/`insufficient_data` states
 - `GET /api/audit` — facility-scoped immutable audit event trail
+
+### Geographic Supply Discovery Map (Phase 3)
+- Built with **Leaflet** + **React-Leaflet** using **OpenStreetMap** tiles (no API key or paid map service required).
+- Synchronized split view: interactive Pune-area map + keyboard-accessible facility directory + live `FacilityDrawer` showing reconciled Phase 2 stock buckets.
+- Uses deterministic Haversine straight-line distance (`km`) without inventing road travel times.
+- Environment variable: `VITE_API_BASE_URL` (defaults to Vite `/api` proxy → `http://localhost:8000` during local dev; see `.env.example`).
+- **Simulated Data Disclaimer:** All facilities, coordinates, stock levels, and consumption rates are synthetic Pune prototype data and do not represent real hospitals or live availability.
 
 ### 1. Environment
 ```bash
