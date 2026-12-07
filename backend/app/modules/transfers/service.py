@@ -11,6 +11,8 @@ Every state change runs inside a single database transaction with an atomic audi
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from datetime import date, datetime, timezone
 from uuid import UUID
@@ -85,6 +87,11 @@ RECIPIENT_ACTION_ROLES = [
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _payload_hash(data: dict[str, object]) -> str:
+    canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _hydrate_transfers(db: Session, transfers: list[Transfer]) -> list[TransferRecord]:
@@ -211,6 +218,8 @@ def list_transfers(
     source_facility_id: UUID | None = None,
     destination_facility_id: UUID | None = None,
     medicine_id: UUID | None = None,
+    page: int = 1,
+    page_size: int = 50,
 ) -> TransferListResponse:
     stmt = select(Transfer)
 
@@ -235,7 +244,11 @@ def list_transfers(
         stmt = stmt.where(Transfer.medicine_id == medicine_id)
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(stmt.order_by(desc(Transfer.created_at), desc(Transfer.id)).limit(200)).all()
+    rows = db.scalars(
+        stmt.order_by(desc(Transfer.created_at), desc(Transfer.id))
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
     items = _hydrate_transfers(db, list(rows))
     return TransferListResponse(items=items, total=int(total))
 
@@ -647,11 +660,41 @@ def dispatch_transfer(
     ctx: AuthContext,
     transfer_id: UUID,
     payload: TransferDispatchRequest,
+    *,
+    idempotency_key: str | None = None,
 ) -> TransferRecord:
-    """Record full dispatch of an approved transfer. Does NOT increase recipient stock."""
+    """Record full dispatch of an approved transfer. Supports Idempotency-Key replay safely."""
+    clean_key = idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
+    req_hash = _payload_hash(
+        {
+            "transfer_id": str(transfer_id),
+            "dispatch_reference": payload.dispatch_reference or None,
+            "notes": payload.notes or None,
+        }
+    )
+
     try:
         transfer = _lock_transfer(db, transfer_id)
         ctx.require_facility_access(transfer.source_facility_id, allowed_roles=DONOR_ACTION_ROLES)
+
+        if clean_key is not None:
+            if transfer.dispatch_idempotency_key == clean_key:
+                if transfer.dispatch_payload_hash == req_hash:
+                    return _hydrate_transfers(db, [transfer])[0]
+                raise AppError(
+                    status_code=409,
+                    code="IDEMPOTENCY_KEY_CONFLICT",
+                    message="Dispatch Idempotency-Key was already used with a different payload.",
+                )
+            other = db.scalar(
+                select(Transfer.id).where(Transfer.dispatch_idempotency_key == clean_key)
+            )
+            if other is not None:
+                raise AppError(
+                    status_code=409,
+                    code="IDEMPOTENCY_KEY_CONFLICT",
+                    message="Dispatch Idempotency-Key was already used on another transfer.",
+                )
 
         if transfer.status != TransferStatus.APPROVED.value:
             raise AppError(
@@ -717,6 +760,8 @@ def dispatch_transfer(
 
         transfer.status = TransferStatus.DISPATCHED.value
         transfer.dispatch_reference = payload.dispatch_reference
+        transfer.dispatch_idempotency_key = clean_key
+        transfer.dispatch_payload_hash = req_hash if clean_key is not None else None
         transfer.updated_at = now
 
         record_audit_event(
@@ -734,11 +779,30 @@ def dispatch_transfer(
             metadata={
                 "dispatch_reference": payload.dispatch_reference,
                 "notes": payload.notes,
+                "idempotency_key": clean_key,
             },
         )
         db.commit()
         db.refresh(transfer)
         return _hydrate_transfers(db, [transfer])[0]
+    except IntegrityError as exc:
+        db.rollback()
+        if clean_key is not None:
+            existing = db.scalar(
+                select(Transfer).where(Transfer.dispatch_idempotency_key == clean_key)
+            )
+            if (
+                existing is not None
+                and existing.id == transfer_id
+                and existing.dispatch_payload_hash == req_hash
+            ):
+                return _hydrate_transfers(db, [existing])[0]
+            raise AppError(
+                status_code=409,
+                code="IDEMPOTENCY_KEY_CONFLICT",
+                message="Dispatch Idempotency-Key conflict.",
+            ) from exc
+        raise
     except Exception:
         db.rollback()
         raise
@@ -749,13 +813,43 @@ def receive_transfer(
     ctx: AuthContext,
     transfer_id: UUID,
     payload: TransferReceiveRequest,
+    *,
+    idempotency_key: str | None = None,
 ) -> TransferRecord:
-    """Confirm verified receipt and reconcile ONLY received_qty into recipient inventory."""
+    """Confirm verified receipt and reconcile ONLY received_qty. Supports Idempotency-Key."""
+    clean_key = idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
+    req_hash = _payload_hash(
+        {
+            "transfer_id": str(transfer_id),
+            "received_qty": payload.received_qty,
+            "notes": payload.notes or None,
+        }
+    )
+
     try:
         transfer = _lock_transfer(db, transfer_id)
         ctx.require_facility_access(
             transfer.destination_facility_id, allowed_roles=RECIPIENT_ACTION_ROLES
         )
+
+        if clean_key is not None:
+            if transfer.receipt_idempotency_key == clean_key:
+                if transfer.receipt_payload_hash == req_hash:
+                    return _hydrate_transfers(db, [transfer])[0]
+                raise AppError(
+                    status_code=409,
+                    code="IDEMPOTENCY_KEY_CONFLICT",
+                    message="Receipt Idempotency-Key was already used with a different payload.",
+                )
+            other = db.scalar(
+                select(Transfer.id).where(Transfer.receipt_idempotency_key == clean_key)
+            )
+            if other is not None:
+                raise AppError(
+                    status_code=409,
+                    code="IDEMPOTENCY_KEY_CONFLICT",
+                    message="Receipt Idempotency-Key was already used on another transfer.",
+                )
 
         if transfer.status != TransferStatus.DISPATCHED.value:
             raise AppError(
@@ -852,6 +946,8 @@ def receive_transfer(
         discrepancy = payload.received_qty - dispatched_qty
         transfer.status = TransferStatus.RECEIVED.value
         transfer.received_qty = payload.received_qty
+        transfer.receipt_idempotency_key = clean_key
+        transfer.receipt_payload_hash = req_hash if clean_key is not None else None
         transfer.updated_at = now
 
         record_audit_event(
@@ -871,11 +967,30 @@ def receive_transfer(
                 "discrepancy": discrepancy,
                 "provenance": received_provenance,
                 "notes": payload.notes,
+                "idempotency_key": clean_key,
             },
         )
         db.commit()
         db.refresh(transfer)
         return _hydrate_transfers(db, [transfer])[0]
+    except IntegrityError as exc:
+        db.rollback()
+        if clean_key is not None:
+            existing = db.scalar(
+                select(Transfer).where(Transfer.receipt_idempotency_key == clean_key)
+            )
+            if (
+                existing is not None
+                and existing.id == transfer_id
+                and existing.receipt_payload_hash == req_hash
+            ):
+                return _hydrate_transfers(db, [existing])[0]
+            raise AppError(
+                status_code=409,
+                code="IDEMPOTENCY_KEY_CONFLICT",
+                message="Receipt Idempotency-Key conflict.",
+            ) from exc
+        raise
     except Exception:
         db.rollback()
         raise

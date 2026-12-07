@@ -131,7 +131,12 @@ describe("TransfersPage role-specific lifecycle actions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Confirm Receipt & Reconcile Stock/i }));
     await waitFor(() => {
-      expect(receiveSpy).toHaveBeenCalledWith("tok", "trf-1", { received_qty: 85, notes: null });
+      expect(receiveSpy).toHaveBeenCalledWith(
+        "tok",
+        "trf-1",
+        { received_qty: 85, notes: null },
+        "ui-receive-trf-1-85",
+      );
       expect(screen.getByText(/Verified receipt completed/i)).toBeInTheDocument();
     });
   });

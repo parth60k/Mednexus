@@ -38,7 +38,7 @@ export function FacilityList({
               : null;
 
           return (
-            <li key={facility.id} className="facility-list-item">
+            <li key={facility.id} role="none" className="facility-list-item">
               <button
                 type="button"
                 role="option"

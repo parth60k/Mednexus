@@ -313,10 +313,13 @@ export const apiClient = {
     token: string,
     transferId: string,
     payload: TransferDispatchRequest,
+    idempotencyKey?: string,
   ): Promise<TransferRecord> {
+    const headers: Record<string, string> = {};
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
     return requestJson<TransferRecord>(
       API_ROUTES.dispatchTransfer(transferId),
-      { method: "POST", body: JSON.stringify(payload) },
+      { method: "POST", body: JSON.stringify(payload), headers },
       token,
     );
   },
@@ -325,10 +328,13 @@ export const apiClient = {
     token: string,
     transferId: string,
     payload: TransferReceiveRequest,
+    idempotencyKey?: string,
   ): Promise<TransferRecord> {
+    const headers: Record<string, string> = {};
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
     return requestJson<TransferRecord>(
       API_ROUTES.receiveTransfer(transferId),
-      { method: "POST", body: JSON.stringify(payload) },
+      { method: "POST", body: JSON.stringify(payload), headers },
       token,
     );
   },

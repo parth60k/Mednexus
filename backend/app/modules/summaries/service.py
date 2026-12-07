@@ -1,7 +1,10 @@
-"""Deterministic template summary service with in-memory caching and zero-LLM default."""
+"""Deterministic template summary service with bounded TTL+LRU cache and zero-LLM default."""
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import OrderedDict
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -12,7 +15,57 @@ from app.modules.auth.rbac import AuthContext
 from app.modules.shortages.service import list_shortages
 from app.modules.transfers.service import get_transfer
 
-_SUMMARY_CACHE: dict[tuple[str, str, str], str] = {}
+
+class BoundedTTLCache:
+    """Thread-safe bounded LRU cache with per-entry monotonic TTL eviction."""
+
+    def __init__(self, *, max_size: int = 256, ttl_seconds: int = 300) -> None:
+        self._lock = threading.Lock()
+        self._max_size = max_size
+        self._ttl_seconds = ttl_seconds
+        self._store: OrderedDict[tuple[str, str, str], tuple[float, str]] = OrderedDict()
+
+    def get_if_matching(self, key: tuple[str, str, str], value: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            self._evict_expired(now)
+            entry = self._store.get(key)
+            if entry is None:
+                return False
+            expires_at, stored_val = entry
+            if expires_at <= now:
+                self._store.pop(key, None)
+                return False
+            if stored_val == value:
+                self._store.move_to_end(key)
+                return True
+            return False
+
+    def put(self, key: tuple[str, str, str], value: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._evict_expired(now)
+            self._store[key] = (now + self._ttl_seconds, value)
+            self._store.move_to_end(key)
+            while len(self._store) > self._max_size:
+                self._store.popitem(last=False)
+
+    def _evict_expired(self, now: float) -> None:
+        expired = [k for k, (exp, _v) in self._store.items() if exp <= now]
+        for k in expired:
+            self._store.pop(k, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._store.clear()
+
+    def size(self) -> int:
+        with self._lock:
+            self._evict_expired(time.monotonic())
+            return len(self._store)
+
+
+summary_cache = BoundedTTLCache(max_size=256, ttl_seconds=300)
 
 
 def generate_summary(
@@ -39,8 +92,8 @@ def generate_summary(
             f"received: {trf.received_qty if trf.received_qty is not None else 'pending'}). "
             f"Recorded lifecycle events: {len(trf.timeline)}."
         )
-        cached = _SUMMARY_CACHE.get(cache_key) == text
-        _SUMMARY_CACHE[cache_key] = text
+        cached = summary_cache.get_if_matching(cache_key, text)
+        summary_cache.put(cache_key, text)
         return SummaryResponse(source="deterministic_template", cached=cached, summary_text=text)
 
     if payload.context_type == "shortage":
@@ -67,15 +120,14 @@ def generate_summary(
                 f"{top.usable_stock} usable units, {top.days_of_cover} days of cover, "
                 f"projected gap {top.projected_gap_units})."
             )
-        cached = _SUMMARY_CACHE.get(cache_key) == text
-        _SUMMARY_CACHE[cache_key] = text
+        cached = summary_cache.get_if_matching(cache_key, text)
+        summary_cache.put(cache_key, text)
         return SummaryResponse(source="deterministic_template", cached=cached, summary_text=text)
 
-    # Simulation summary template (purely descriptive, non-mutating)
     text = (
         f"Hypothetical simulation reference '{payload.entity_id}': projections are computed "
         "deterministically over an isolated snapshot without mutating live stock."
     )
-    cached = _SUMMARY_CACHE.get(cache_key) == text
-    _SUMMARY_CACHE[cache_key] = text
+    cached = summary_cache.get_if_matching(cache_key, text)
+    summary_cache.put(cache_key, text)
     return SummaryResponse(source="deterministic_template", cached=cached, summary_text=text)

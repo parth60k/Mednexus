@@ -38,11 +38,16 @@ def det_uuid(key: str) -> uuid.UUID:
     return uuid.uuid5(NAMESPACE, key)
 
 
-def reset_database(db: Session) -> None:
+def _assert_not_production(action: str) -> None:
     if get_settings().app_env.lower() == "production":
         raise RuntimeError(
-            "Destructive database reset is prohibited when APP_ENV=production."
+            f"{action} is prohibited when APP_ENV=production. "
+            "Simulated demo accounts and data cannot be seeded in production."
         )
+
+
+def reset_database(db: Session) -> None:
+    _assert_not_production("Destructive database reset")
     db.execute(delete(AuditEvent))
     db.execute(delete(Reservation))
     db.execute(delete(Transfer))
@@ -57,6 +62,7 @@ def reset_database(db: Session) -> None:
 
 
 def seed_database(db: Session, *, reset: bool = False) -> dict[str, int]:
+    _assert_not_production("Simulated demo seeding")
     if reset:
         reset_database(db)
 

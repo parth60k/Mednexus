@@ -277,7 +277,7 @@ export function SupplyMatchingPage({
                 Recipient gap: {result.recipient_gap_units} units
               </span>
             </div>
-            <div className="drawer-body">
+            <div className="drawer-body" tabIndex={0}>
               {result.eligible_sources.length === 0 ? (
                 <div className="state-box">No eligible donor facilities meet all safety rules.</div>
               ) : (
@@ -396,7 +396,7 @@ export function SupplyMatchingPage({
               </h2>
               <span className="facility-meta">Ineligible donors never rank above eligible ones</span>
             </div>
-            <div className="drawer-body">
+            <div className="drawer-body" tabIndex={0}>
               {result.excluded_sources.length === 0 ? (
                 <div className="state-box">No excluded facilities for this medicine.</div>
               ) : (

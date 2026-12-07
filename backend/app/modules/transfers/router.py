@@ -30,6 +30,8 @@ def get_transfers(
     source_facility_id: UUID | None = Query(default=None),
     destination_facility_id: UUID | None = Query(default=None),
     medicine_id: UUID | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
     ctx: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TransferListResponse:
@@ -40,6 +42,8 @@ def get_transfers(
         source_facility_id=source_facility_id,
         destination_facility_id=destination_facility_id,
         medicine_id=medicine_id,
+        page=page,
+        page_size=page_size,
     )
 
 
@@ -91,17 +95,23 @@ def post_reject_transfer(
 def post_dispatch_transfer(
     transfer_id: UUID,
     payload: TransferDispatchRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
     ctx: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TransferRecord:
-    return transfer_service.dispatch_transfer(db, ctx, transfer_id, payload)
+    return transfer_service.dispatch_transfer(
+        db, ctx, transfer_id, payload, idempotency_key=idempotency_key
+    )
 
 
 @router.post("/{transfer_id}/receive", response_model=TransferRecord)
 def post_receive_transfer(
     transfer_id: UUID,
     payload: TransferReceiveRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
     ctx: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TransferRecord:
-    return transfer_service.receive_transfer(db, ctx, transfer_id, payload)
+    return transfer_service.receive_transfer(
+        db, ctx, transfer_id, payload, idempotency_key=idempotency_key
+    )

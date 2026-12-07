@@ -171,7 +171,7 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
               {transfers.map((trf) => {
                 const isSelected = trf.id === selectedId;
                 return (
-                  <li key={trf.id} className="facility-list-item">
+                  <li key={trf.id} role="none" className="facility-list-item">
                     <button
                       type="button"
                       role="option"
@@ -214,7 +214,7 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
                 </span>
               </div>
 
-              <div className="drawer-body">
+              <div className="drawer-body" tabIndex={0}>
                 <div className="drawer-kv-grid">
                   <div className="drawer-kv">
                     <div className="drawer-kv-label">Requested / Approved / Received</div>
@@ -362,10 +362,15 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
                       disabled={actionBusy}
                       onClick={() =>
                         void runAction("Dispatch", () =>
-                          apiClient.dispatchTransfer(token, selected.id, {
-                            dispatch_reference: dispatchRef.trim() || null,
-                            notes: actionNotes.trim() || null,
-                          }),
+                          apiClient.dispatchTransfer(
+                            token,
+                            selected.id,
+                            {
+                              dispatch_reference: dispatchRef.trim() || null,
+                              notes: actionNotes.trim() || null,
+                            },
+                            `ui-dispatch-${selected.id}`,
+                          ),
                         )
                       }
                     >
@@ -405,10 +410,15 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
                       disabled={actionBusy}
                       onClick={() =>
                         void runAction("Verified receipt", () =>
-                          apiClient.receiveTransfer(token, selected.id, {
-                            received_qty: Number(receiveQty),
-                            notes: actionNotes.trim() || null,
-                          }),
+                          apiClient.receiveTransfer(
+                            token,
+                            selected.id,
+                            {
+                              received_qty: Number(receiveQty),
+                              notes: actionNotes.trim() || null,
+                            },
+                            `ui-receive-${selected.id}-${receiveQty}`,
+                          ),
                         )
                       }
                     >

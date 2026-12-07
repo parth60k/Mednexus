@@ -243,7 +243,12 @@ export function InventoryPage({ token, user }: { token: string; user: UserProfil
             <h2 className="panel-title">
               Verify Batch {verifyingBatch.batch_no} ({verifyingBatch.medicine_name})
             </h2>
-            <button type="button" className="btn" onClick={() => setVerifyingBatch(null)}>
+            <button
+              type="button"
+              className="btn"
+              aria-label="Close verify batch form"
+              onClick={() => setVerifyingBatch(null)}
+            >
               <X size={15} aria-hidden="true" />
             </button>
           </div>
@@ -295,7 +300,12 @@ export function InventoryPage({ token, user }: { token: string; user: UserProfil
             <h2 className="panel-title">
               Movement History · {historyBatch.batch_no} ({historyBatch.facility_name})
             </h2>
-            <button type="button" className="btn" onClick={() => setHistoryBatch(null)}>
+            <button
+              type="button"
+              className="btn"
+              aria-label="Close movement history"
+              onClick={() => setHistoryBatch(null)}
+            >
               <X size={15} aria-hidden="true" />
             </button>
           </div>

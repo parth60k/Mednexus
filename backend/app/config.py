@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 480
 
+    login_rate_limit_max_attempts: int = 10
+    login_rate_limit_window_seconds: int = 300
+    login_rate_limit_ip_max_attempts: int = 30
+
     llm_provider: str = "none"
     llm_api_key: str = ""
     llm_model: str = ""

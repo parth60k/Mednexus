@@ -249,6 +249,14 @@ class Transfer(Base):
     approval_idempotency_key: Mapped[str | None] = mapped_column(
         String(128), nullable=True, unique=True
     )
+    dispatch_idempotency_key: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, unique=True
+    )
+    dispatch_payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    receipt_idempotency_key: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, unique=True
+    )
+    receipt_payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

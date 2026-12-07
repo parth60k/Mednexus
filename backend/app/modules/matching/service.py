@@ -324,9 +324,11 @@ def find_supply_sources(
             details={"medicine_id": str(medicine_id)},
         )
 
-    # Bulk-load active network facilities for donor discovery (destination access already enforced)
-    fac_rows = db.scalars(select(Facility)).all()
-    fac_ids = [f.id for f in fac_rows]
+    # Load ONLY batches for this medicine, then load ONLY relevant facilities & consumption
+    batch_rows = db.scalars(select(Batch).where(Batch.medicine_id == medicine_id)).all()
+    relevant_facility_ids = {destination_facility_id} | {b.facility_id for b in batch_rows}
+
+    fac_rows = db.scalars(select(Facility).where(Facility.id.in_(relevant_facility_ids))).all()
     fac_snapshots = [
         FacilitySnapshot(
             id=f.id,
@@ -342,12 +344,6 @@ def find_supply_sources(
     ]
     dest_snap = next(f for f in fac_snapshots if f.id == destination_facility_id)
 
-    batch_rows = db.scalars(
-        select(Batch).where(
-            Batch.facility_id.in_(fac_ids),
-            Batch.medicine_id == medicine_id,
-        )
-    ).all()
     reserved_map = get_active_reservation_totals(db, [b.id for b in batch_rows])
     batch_snapshots = [
         BatchSnapshot(
@@ -372,7 +368,7 @@ def find_supply_sources(
             func.count(Consumption.id),
         )
         .where(
-            Consumption.facility_id.in_(fac_ids),
+            Consumption.facility_id.in_(relevant_facility_ids),
             Consumption.medicine_id == medicine_id,
         )
         .group_by(Consumption.facility_id)

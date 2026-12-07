@@ -33,7 +33,7 @@ export function FacilityDrawer({ detail, loading, error, onClose }: FacilityDraw
       )}
 
       {!loading && !error && detail && (
-        <div className="drawer-body">
+        <div className="drawer-body" tabIndex={0}>
           <div className="facility-meta">
             <FacilityTypeBadge type={detail.type} />
             <StatusBadge level={detail.highest_risk_level} />

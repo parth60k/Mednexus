@@ -317,7 +317,7 @@ export function SimulatorPage({ token }: { token: string }) {
                 Hypothetical Recovery Recommendations ({result.recovery_recommendations.length})
               </h2>
             </div>
-            <div className="drawer-body">
+            <div className="drawer-body" tabIndex={0}>
               {result.recovery_recommendations.length === 0 ? (
                 <div className="state-box">No hypothetical transfer recommendations generated.</div>
               ) : (
