@@ -324,3 +324,21 @@ class AuditEvent(Base):
     before_state: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     after_state: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class LoginAttempt(Base):
+    """Multi-worker PostgreSQL sliding-window record of failed login attempts."""
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (
+        Index("ix_login_attempts_ip_email_time", "client_ip", "email", "attempted_at"),
+        Index("ix_login_attempts_ip_time", "client_ip", "attempted_at"),
+        Index("ix_login_attempts_attempted_at", "attempted_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    client_ip: Mapped[str] = mapped_column(String(64), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    attempted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )

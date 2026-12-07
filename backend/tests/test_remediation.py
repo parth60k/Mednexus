@@ -30,8 +30,8 @@ from app.seed import DEMO_PASSWORD, det_uuid, reset_database, seed_database
 
 @pytest.fixture(autouse=True)
 def reset_state() -> None:
-    login_rate_limiter.clear()
     with SessionLocal() as db:
+        login_rate_limiter.clear_all(db)
         seed_database(db, reset=True)
 
 
@@ -107,7 +107,8 @@ def test_login_rate_limiting_blocks_brute_force_and_resets_on_success(client: Te
     assert other.status_code == 200
 
     # After clearing limiter, failed attempts reset upon valid login
-    login_rate_limiter.clear()
+    with SessionLocal() as db:
+        login_rate_limiter.clear_all(db)
     for _ in range(3):
         assert (
             client.post(

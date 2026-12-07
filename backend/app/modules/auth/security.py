@@ -1,7 +1,8 @@
-"""Password hashing (bcrypt) and JWT token utilities."""
+"""Password hashing (bcrypt) and hardened JWT token utilities."""
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -10,6 +11,11 @@ import bcrypt
 import jwt
 
 from app.config import get_settings
+
+# Constant bcrypt hash used when an email does not exist so failed login timing stays uniform.
+DUMMY_PASSWORD_HASH: str = bcrypt.hashpw(
+    b"mednexus-constant-time-dummy-password", bcrypt.gensalt()
+).decode("utf-8")
 
 
 def hash_password(plain_password: str) -> str:
@@ -30,9 +36,14 @@ def create_access_token(user_id: UUID, email: str) -> str:
     expire = now + timedelta(minutes=settings.jwt_access_token_expire_minutes)
     payload: dict[str, Any] = {
         "sub": str(user_id),
-        "email": email,
+        "email": email.lower(),
         "iat": int(now.timestamp()),
+        "nbf": int(now.timestamp()),
         "exp": int(expire.timestamp()),
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
+        "jti": str(uuid.uuid4()),
+        "typ": "access",
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
@@ -43,5 +54,12 @@ def decode_access_token(token: str) -> dict[str, Any]:
         token,
         settings.jwt_secret_key,
         algorithms=[settings.jwt_algorithm],
+        issuer=settings.jwt_issuer,
+        audience=settings.jwt_audience,
+        options={"require": ["sub", "exp", "iat", "iss", "aud", "jti", "typ"]},
     )
+    if decoded.get("typ") != "access":
+        raise jwt.InvalidTokenError("Unexpected token type.")
+    # Validate subject is a well-formed UUID
+    UUID(str(decoded["sub"]))
     return decoded

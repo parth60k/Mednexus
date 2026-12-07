@@ -25,6 +25,7 @@ from app.modules.transfers.router import router as transfers_router
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    is_prod = settings.app_env.lower() == "production"
 
     app = FastAPI(
         title="MEDNEXUS Supply Coordination API",
@@ -33,6 +34,9 @@ def create_app() -> FastAPI:
             "Verified inventory -> deterministic intelligence -> human-authorised action. "
             "Simulated healthcare supply network prototype."
         ),
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
 
     app.add_middleware(
@@ -44,13 +48,18 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
-    async def attach_request_id(
+    async def attach_security_and_request_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         request.state.request_id = request_id
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if request.url.path.startswith(f"{settings.api_prefix}/auth"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     register_exception_handlers(app)

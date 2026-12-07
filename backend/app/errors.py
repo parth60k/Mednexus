@@ -51,11 +51,20 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None)
+        # Strip raw submitted "input" values so passwords/secrets are never echoed in 422 errors
+        safe_errors = [
+            {
+                "loc": list(err.get("loc", ())),
+                "msg": str(err.get("msg", "Invalid value")),
+                "type": str(err.get("type", "validation_error")),
+            }
+            for err in exc.errors()
+        ]
         payload = ErrorResponse(
             error=ErrorDetail(
                 code="VALIDATION_ERROR",
                 message="Request payload failed server-side validation.",
-                details={"errors": exc.errors()},
+                details={"errors": safe_errors},
                 request_id=request_id,
             )
         )

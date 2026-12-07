@@ -19,6 +19,9 @@ _INSECURE_JWT_PLACEHOLDERS = {
 }
 
 
+_ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=str(_ROOT_ENV),
@@ -37,6 +40,8 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str = "dev-only-change-in-production-mednexus-secret"
     jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "mednexus-api"
+    jwt_audience: str = "mednexus-client"
     jwt_access_token_expire_minutes: int = 480
 
     login_rate_limit_max_attempts: int = 10
@@ -50,6 +55,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> Settings:
+        if self.jwt_algorithm not in _ALLOWED_JWT_ALGORITHMS:
+            raise ValueError(
+                f"Unsupported JWT_ALGORITHM '{self.jwt_algorithm}'. "
+                f"Allowed: {sorted(_ALLOWED_JWT_ALGORITHMS)}."
+            )
+        if self.jwt_access_token_expire_minutes < 1 or self.jwt_access_token_expire_minutes > 1440:
+            raise ValueError("JWT_ACCESS_TOKEN_EXPIRE_MINUTES must be between 1 and 1440.")
         if self.app_env.lower() == "production":
             if (
                 not self.jwt_secret_key

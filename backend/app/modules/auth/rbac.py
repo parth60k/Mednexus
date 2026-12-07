@@ -52,12 +52,12 @@ class AuthContext:
     def is_admin(self) -> bool:
         return UserRole.ADMINISTRATOR in self.all_roles
 
+    def is_network_coordinator(self) -> bool:
+        return self.user.is_network_wide and UserRole.NETWORK_COORDINATOR in self.all_roles
+
     def is_network_scoped(self) -> bool:
-        return (
-            self.user.is_network_wide
-            or self.is_admin()
-            or UserRole.NETWORK_COORDINATOR in self.all_roles
-        )
+        # Network-wide visibility is strictly restricted to administrator or network_coordinator.
+        return self.is_admin() or self.is_network_coordinator()
 
     def role_for_facility(self, facility_id: UUID) -> UserRole | None:
         return self.facility_roles.get(facility_id)
@@ -73,7 +73,7 @@ class AuthContext:
             return self.is_network_scoped() or facility_id in self.facility_roles
 
         allowed_set = set(allowed_roles)
-        if self.user.is_network_wide and bool(self.all_roles & allowed_set):
+        if self.is_network_coordinator() and UserRole.NETWORK_COORDINATOR in allowed_set:
             return True
         role = self.facility_roles.get(facility_id)
         return role is not None and role in allowed_set
