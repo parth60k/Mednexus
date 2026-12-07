@@ -54,3 +54,16 @@ def register_exception_handlers(app: FastAPI) -> None:
             )
         )
         return JSONResponse(status_code=422, content=payload.model_dump(mode="json"))
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, _exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", None)
+        payload = ErrorResponse(
+            error=ErrorDetail(
+                code="INTERNAL_SERVER_ERROR",
+                message="An unexpected internal error occurred.",
+                details={},
+                request_id=request_id,
+            )
+        )
+        return JSONResponse(status_code=500, content=payload.model_dump(mode="json"))

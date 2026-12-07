@@ -88,8 +88,7 @@ class AuthContext:
                 status_code=403,
                 code="FORBIDDEN_FACILITY_SCOPE",
                 message=(
-                    "You do not have permission to perform this action "
-                    "for the requested facility."
+                    "You do not have permission to perform this action for the requested facility."
                 ),
                 details={"facility_id": str(facility_id)},
             )

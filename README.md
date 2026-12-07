@@ -65,6 +65,24 @@ Core invariants enforced by contract:
 
 ## Local Setup
 
+### Demo Accounts (Simulated Pune Seed)
+All seeded accounts use password `DemoPass123!`:
+- `coordinator@mednexus.demo` — `network_coordinator` (network-wide read/coordination)
+- `approver@mednexus.demo` — `administrator` (network-wide approvals & verification)
+- `pharmacist.sahyadri@mednexus.demo` — `pharmacist` (scoped to Sahyadri Metro General Hospital)
+- `procurement.chakan@mednexus.demo` — `procurement_officer` (scoped to Chakan Central Medical Warehouse)
+- `pharmacist.aundh@mednexus.demo` — `pharmacist` (scoped to Aundh Community Hospital)
+
+### Implemented API Endpoints (Phases 1–2)
+- `GET /api/health` — service, DB readiness, and AI mode (`deterministic`)
+- `POST /api/auth/login` & `GET /api/auth/me` — JWT auth and facility-scoped memberships
+- `GET /api/medicines` — canonical medicine catalogue
+- `GET /api/inventory` — paginated batch inventory with mutually exclusive `StockBuckets` (`facility_id`, `medicine_id`, `status`, `verified`, `expiring_within_days`, `search`)
+- `POST /api/inventory/batches/{batch_id}/verify` — pharmacist/admin physical verification with explicit discrepancy adjustment & audit event
+- `GET /api/inventory/batches/{batch_id}/movements` — batch stock movement history
+- `GET /api/shortages` — deterministic days-of-cover, lead-time/safety-buffer risk levels, and explicit `no_consumption`/`insufficient_data` states
+- `GET /api/audit` — facility-scoped immutable audit event trail
+
 ### 1. Environment
 ```bash
 cp .env.example .env
