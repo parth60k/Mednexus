@@ -32,7 +32,10 @@ from app.contracts.schemas import (
 from app.db.models import Batch, Consumption, Facility, Medicine
 from app.errors import AppError
 from app.modules.auth.rbac import AuthContext
-from app.modules.inventory.service import classify_batch_buckets, get_active_reservation_totals
+from app.modules.inventory.service import (
+    active_reservations_subquery,
+    classify_batch_buckets,
+)
 from app.modules.matching.service import (
     BatchSnapshot,
     ConsumptionSnapshot,
@@ -97,15 +100,20 @@ def run_simulation(
     if payload.facility_id is not None:
         ctx.require_facility_access(payload.facility_id)
 
-    scoped_ids = ctx.get_scoped_facility_ids(db)
-    if not scoped_ids:
-        return SimulationResponse(
-            scenario_type=payload.scenario_type,
-            mutates_live_stock=False,
-            affected_deltas=[],
-            recovery_recommendations=[],
-            excluded_due_to_scenario=[],
-        )
+    is_network = ctx.is_network_scoped()
+    scoped_ids: list[UUID] | None
+    if is_network:
+        scoped_ids = None
+    else:
+        scoped_ids = ctx.get_scoped_facility_ids(db)
+        if not scoped_ids:
+            return SimulationResponse(
+                scenario_type=payload.scenario_type,
+                mutates_live_stock=False,
+                affected_deltas=[],
+                recovery_recommendations=[],
+                excluded_due_to_scenario=[],
+            )
 
     today = as_of_date or date.today()
 
@@ -123,53 +131,89 @@ def run_simulation(
             )
         ctx.require_facility_access(recalled_batch_row.facility_id)
 
-    # Bulk read-only snapshot load (zero writes, zero N+1)
-    fac_rows = db.scalars(select(Facility).where(Facility.id.in_(scoped_ids))).all()
-    base_facilities: dict[UUID, FacilitySnapshot] = {
-        f.id: FacilitySnapshot(
-            id=f.id,
-            name=f.name,
-            type=FacilityType(f.type),
-            status=f.status,
-            latitude=f.latitude,
-            longitude=f.longitude,
-            lead_time_days=f.lead_time_days,
-            safety_buffer_days=f.safety_buffer_days,
+    # Bulk read-only snapshot load with Core column projections (zero writes, zero ORM hydration)
+    fac_stmt = select(
+        Facility.id,
+        Facility.name,
+        Facility.type,
+        Facility.status,
+        Facility.latitude,
+        Facility.longitude,
+        Facility.lead_time_days,
+        Facility.safety_buffer_days,
+    )
+    if scoped_ids is not None:
+        fac_stmt = fac_stmt.where(Facility.id.in_(scoped_ids))
+    fac_rows = db.execute(fac_stmt).all()
+    if not fac_rows:
+        return SimulationResponse(
+            scenario_type=payload.scenario_type,
+            mutates_live_stock=False,
+            affected_deltas=[],
+            recovery_recommendations=[],
+            excluded_due_to_scenario=[],
         )
-        for f in fac_rows
+    base_facilities: dict[UUID, FacilitySnapshot] = {
+        row[0]: FacilitySnapshot(
+            id=row[0],
+            name=row[1],
+            type=FacilityType(row[2]),
+            status=row[3],
+            latitude=float(row[4]),
+            longitude=float(row[5]),
+            lead_time_days=int(row[6]),
+            safety_buffer_days=int(row[7]),
+        )
+        for row in fac_rows
     }
 
     med_rows = db.scalars(select(Medicine)).all()
     medicines_map: dict[UUID, Medicine] = {m.id: m for m in med_rows}
 
-    batch_rows = db.scalars(select(Batch).where(Batch.facility_id.in_(scoped_ids))).all()
-    reserved_map = get_active_reservation_totals(db, [b.id for b in batch_rows])
+    active_res_sq = active_reservations_subquery()
+    batch_stmt = (
+        select(
+            Batch.id,
+            Batch.facility_id,
+            Batch.medicine_id,
+            Batch.batch_no,
+            Batch.expiry_date,
+            Batch.on_hand,
+            Batch.verified_at,
+            Batch.status,
+            func.coalesce(active_res_sq.c.active_reserved, 0),
+        )
+        .select_from(Batch)
+        .outerjoin(active_res_sq, active_res_sq.c.batch_id == Batch.id)
+    )
+    if scoped_ids is not None:
+        batch_stmt = batch_stmt.where(Batch.facility_id.in_(scoped_ids))
+    batch_rows = db.execute(batch_stmt).all()
     base_batches = [
         BatchSnapshot(
-            id=b.id,
-            facility_id=b.facility_id,
-            medicine_id=b.medicine_id,
-            batch_no=b.batch_no,
-            expiry_date=b.expiry_date,
-            on_hand=b.on_hand,
-            verified_at=b.verified_at,
-            status=b.status,
-            active_reserved_qty=reserved_map.get(b.id, 0),
+            id=row[0],
+            facility_id=row[1],
+            medicine_id=row[2],
+            batch_no=row[3],
+            expiry_date=row[4],
+            on_hand=int(row[5]),
+            verified_at=row[6],
+            status=row[7],
+            active_reserved_qty=int(row[8]),
         )
-        for b in batch_rows
+        for row in batch_rows
     ]
 
-    cons_rows = db.execute(
-        select(
-            Consumption.facility_id,
-            Consumption.medicine_id,
-            func.coalesce(func.sum(Consumption.quantity_used), 0),
-            func.coalesce(func.sum(Consumption.period_days), 0),
-            func.count(Consumption.id),
-        )
-        .where(Consumption.facility_id.in_(scoped_ids))
-        .group_by(Consumption.facility_id, Consumption.medicine_id)
-    ).all()
+    cons_stmt = select(
+        Consumption.facility_id,
+        Consumption.medicine_id,
+        func.coalesce(func.sum(Consumption.quantity_used), 0),
+        func.coalesce(func.sum(Consumption.period_days), 0),
+        func.count(Consumption.id),
+    ).group_by(Consumption.facility_id, Consumption.medicine_id)
+    if scoped_ids is not None:
+        cons_stmt = cons_stmt.where(Consumption.facility_id.in_(scoped_ids))
+    cons_rows = db.execute(cons_stmt).all()
     base_consumption: dict[tuple[UUID, UUID], ConsumptionSnapshot] = {
         (row[0], row[1]): ConsumptionSnapshot(int(row[2]), int(row[3]), int(row[4]))
         for row in cons_rows
