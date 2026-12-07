@@ -1,0 +1,68 @@
+"""MEDNEXUS v2 FastAPI modular monolith entrypoint."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import get_settings
+from app.contracts.schemas import CONTRACT_VERSION, HealthResponse
+from app.db.session import check_database_connection
+from app.errors import register_exception_handlers
+from app.modules.audit.router import router as audit_router
+from app.modules.auth.router import router as auth_router
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+
+    app = FastAPI(
+        title="MEDNEXUS Supply Coordination API",
+        version=CONTRACT_VERSION,
+        description=(
+            "Verified inventory -> deterministic intelligence -> human-authorised action. "
+            "Simulated healthcare supply network prototype."
+        ),
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    )
+
+    @app.middleware("http")
+    async def attach_request_id(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+    register_exception_handlers(app)
+
+    @app.get(f"{settings.api_prefix}/health", response_model=HealthResponse, tags=["System"])
+    def health() -> HealthResponse:
+        db_ok = check_database_connection()
+        return HealthResponse(
+            status="ok" if db_ok else "degraded",
+            database="connected" if db_ok else "unavailable",
+            api_version=CONTRACT_VERSION,
+            simulated_data=True,
+            ai_mode=settings.ai_mode,
+        )
+
+    app.include_router(auth_router, prefix=settings.api_prefix)
+    app.include_router(audit_router, prefix=settings.api_prefix)
+
+    return app
+
+
+app = create_app()

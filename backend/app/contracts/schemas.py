@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
@@ -106,8 +106,8 @@ class ReservationStatus(str, Enum):
 class ErrorDetail(ContractModel):
     code: str
     message: str
-    details: Dict[str, Any] = Field(default_factory=dict)
-    request_id: Optional[str] = None
+    details: dict[str, Any] = Field(default_factory=dict)
+    request_id: str | None = None
 
 
 class ErrorResponse(ContractModel):
@@ -144,7 +144,7 @@ class UserProfile(ContractModel):
     email: EmailStr
     full_name: str
     is_network_wide: bool
-    memberships: List[FacilityMembership]
+    memberships: list[FacilityMembership]
 
 
 class LoginResponse(ContractModel):
@@ -167,7 +167,7 @@ class Medicine(ContractModel):
 
 
 class MedicineListResponse(ContractModel):
-    items: List[Medicine]
+    items: list[Medicine]
     total: int = Field(ge=0)
 
 
@@ -188,14 +188,8 @@ class StockBuckets(ContractModel):
     usable: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def validate_reconciliation(self) -> "StockBuckets":
-        bucket_sum = (
-            self.expired
-            + self.quarantined
-            + self.reserved
-            + self.unverified
-            + self.usable
-        )
+    def validate_reconciliation(self) -> StockBuckets:
+        bucket_sum = self.expired + self.quarantined + self.reserved + self.unverified + self.usable
         if bucket_sum != self.on_hand:
             raise ValueError(
                 f"Stock buckets ({bucket_sum}) must reconcile exactly to on_hand ({self.on_hand})."
@@ -217,14 +211,14 @@ class FacilitySummary(ContractModel):
     longitude: float
     status: FacilityStatus
     simulated_location: bool = True
-    last_verified_at: Optional[datetime] = None
+    last_verified_at: datetime | None = None
     highest_risk_level: ShortageRiskLevel
     total_usable_units: int = Field(ge=0)
     active_shortage_count: int = Field(ge=0)
 
 
 class FacilityListResponse(ContractModel):
-    items: List[FacilitySummary]
+    items: list[FacilitySummary]
     total: int = Field(ge=0)
     simulated_data_notice: str
 
@@ -232,13 +226,13 @@ class FacilityListResponse(ContractModel):
 class FacilityMedicineSummary(ContractModel):
     medicine: Medicine
     buckets: StockBuckets
-    days_of_cover: Optional[float] = None
+    days_of_cover: float | None = None
     coverage_state: CoverageState
     risk_level: ShortageRiskLevel
 
 
 class FacilityDetail(FacilitySummary):
-    medicine_summaries: List[FacilityMedicineSummary]
+    medicine_summaries: list[FacilityMedicineSummary]
     expiring_batch_count: int = Field(ge=0)
 
 
@@ -255,15 +249,15 @@ class BatchInventoryItem(ContractModel):
     medicine_name: str
     batch_no: str
     expiry_date: date
-    verified_at: Optional[datetime] = None
+    verified_at: datetime | None = None
     status: BatchStatus
     buckets: StockBuckets
     transferable_eligible: bool
-    ineligibility_reasons: List[str] = Field(default_factory=list)
+    ineligibility_reasons: list[str] = Field(default_factory=list)
 
 
 class InventoryListResponse(ContractModel):
-    items: List[BatchInventoryItem]
+    items: list[BatchInventoryItem]
     total: int = Field(ge=0)
     page: int = Field(ge=1)
     page_size: int = Field(ge=1, le=100)
@@ -272,7 +266,7 @@ class InventoryListResponse(ContractModel):
 
 class BatchVerifyRequest(ContractModel):
     counted_on_hand: int = Field(ge=0)
-    notes: Optional[str] = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class StockMovementRecord(ContractModel):
@@ -282,12 +276,12 @@ class StockMovementRecord(ContractModel):
     quantity: int
     actor_id: UUID
     actor_name: str
-    notes: Optional[str] = None
+    notes: str | None = None
     timestamp: datetime
 
 
 class StockMovementListResponse(ContractModel):
-    items: List[StockMovementRecord]
+    items: list[StockMovementRecord]
     total: int = Field(ge=0)
 
 
@@ -304,7 +298,7 @@ class ShortageAssessment(ContractModel):
     medicine_name: str
     usable_stock: int = Field(ge=0)
     average_daily_consumption: float = Field(ge=0.0)
-    days_of_cover: Optional[float] = None
+    days_of_cover: float | None = None
     coverage_state: CoverageState
     lead_time_days: int = Field(ge=0)
     safety_buffer_days: int = Field(ge=0)
@@ -314,7 +308,7 @@ class ShortageAssessment(ContractModel):
 
 
 class ShortageListResponse(ContractModel):
-    items: List[ShortageAssessment]
+    items: list[ShortageAssessment]
     total: int = Field(ge=0)
 
 
@@ -331,19 +325,19 @@ class SupplySourceCandidate(ContractModel):
     donor_usable_stock: int = Field(ge=0)
     donor_protected_stock: int = Field(ge=0)
     safe_transferable_qty: int = Field(ge=0)
-    earliest_expiry_date: Optional[date] = None
-    expiry_margin_days: Optional[int] = None
+    earliest_expiry_date: date | None = None
+    expiry_margin_days: int | None = None
     eligible: bool
-    explainable_factors: List[str] = Field(default_factory=list)
-    exclusion_reasons: List[str] = Field(default_factory=list)
+    explainable_factors: list[str] = Field(default_factory=list)
+    exclusion_reasons: list[str] = Field(default_factory=list)
 
 
 class SupplyMatchResponse(ContractModel):
     destination_facility_id: UUID
     medicine_id: UUID
     recipient_gap_units: int = Field(ge=0)
-    eligible_sources: List[SupplySourceCandidate]
-    excluded_sources: List[SupplySourceCandidate]
+    eligible_sources: list[SupplySourceCandidate]
+    excluded_sources: list[SupplySourceCandidate]
 
 
 # ---------------------------------------------------------------------------
@@ -353,11 +347,11 @@ class SupplyMatchResponse(ContractModel):
 
 class SimulationRequest(ContractModel):
     scenario_type: SimulationScenarioType
-    facility_id: Optional[UUID] = None
-    medicine_id: Optional[UUID] = None
-    demand_multiplier: Optional[float] = Field(default=None, ge=1.0, le=10.0)
-    supplier_delay_days: Optional[int] = Field(default=None, ge=1, le=90)
-    recalled_batch_id: Optional[UUID] = None
+    facility_id: UUID | None = None
+    medicine_id: UUID | None = None
+    demand_multiplier: float | None = Field(default=None, ge=1.0, le=10.0)
+    supplier_delay_days: int | None = Field(default=None, ge=1, le=90)
+    recalled_batch_id: UUID | None = None
 
 
 class SimulationFacilityDelta(ContractModel):
@@ -384,9 +378,9 @@ class RecoveryRecommendation(ContractModel):
 class SimulationResponse(ContractModel):
     scenario_type: SimulationScenarioType
     mutates_live_stock: Literal[False] = False
-    affected_deltas: List[SimulationFacilityDelta]
-    recovery_recommendations: List[RecoveryRecommendation]
-    excluded_due_to_scenario: List[str] = Field(default_factory=list)
+    affected_deltas: list[SimulationFacilityDelta]
+    recovery_recommendations: list[RecoveryRecommendation]
+    excluded_due_to_scenario: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -399,12 +393,12 @@ class TransferCreateRequest(ContractModel):
     destination_facility_id: UUID
     medicine_id: UUID
     requested_qty: int = Field(ge=1)
-    reason: Optional[str] = Field(default=None, max_length=500)
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class TransferApproveRequest(ContractModel):
     approved_qty: int = Field(ge=1)
-    notes: Optional[str] = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class TransferRejectRequest(ContractModel):
@@ -412,13 +406,13 @@ class TransferRejectRequest(ContractModel):
 
 
 class TransferDispatchRequest(ContractModel):
-    dispatch_reference: Optional[str] = Field(default=None, max_length=120)
-    notes: Optional[str] = Field(default=None, max_length=500)
+    dispatch_reference: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class TransferReceiveRequest(ContractModel):
     received_qty: int = Field(ge=1)
-    notes: Optional[str] = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class ReservationSummary(ContractModel):
@@ -434,7 +428,7 @@ class TransferTimelineEvent(ContractModel):
     status: TransferStatus
     actor_id: UUID
     actor_name: str
-    notes: Optional[str] = None
+    notes: str | None = None
     timestamp: datetime
 
 
@@ -447,22 +441,22 @@ class TransferRecord(ContractModel):
     medicine_id: UUID
     medicine_name: str
     requested_qty: int = Field(ge=1)
-    approved_qty: Optional[int] = Field(default=None, ge=1)
-    received_qty: Optional[int] = Field(default=None, ge=1)
+    approved_qty: int | None = Field(default=None, ge=1)
+    received_qty: int | None = Field(default=None, ge=1)
     status: TransferStatus
-    reason: Optional[str] = None
+    reason: str | None = None
     requested_by_id: UUID
     requested_by_name: str
-    approved_by_id: Optional[UUID] = None
-    approved_by_name: Optional[str] = None
+    approved_by_id: UUID | None = None
+    approved_by_name: str | None = None
     created_at: datetime
     updated_at: datetime
-    reservations: List[ReservationSummary] = Field(default_factory=list)
-    timeline: List[TransferTimelineEvent] = Field(default_factory=list)
+    reservations: list[ReservationSummary] = Field(default_factory=list)
+    timeline: list[TransferTimelineEvent] = Field(default_factory=list)
 
 
 class TransferListResponse(ContractModel):
-    items: List[TransferRecord]
+    items: list[TransferRecord]
     total: int = Field(ge=0)
 
 
@@ -479,15 +473,15 @@ class AuditEventRecord(ContractModel):
     action: str
     entity_type: str
     entity_id: str
-    facility_id: Optional[UUID] = None
+    facility_id: UUID | None = None
     timestamp: datetime
-    before_state: Optional[Dict[str, Any]] = None
-    after_state: Optional[Dict[str, Any]] = None
-    metadata: Dict[str, Any] = Field(default_factory=dict)
+    before_state: dict[str, Any] | None = None
+    after_state: dict[str, Any] | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class AuditListResponse(ContractModel):
-    items: List[AuditEventRecord]
+    items: list[AuditEventRecord]
     total: int = Field(ge=0)
     page: int = Field(ge=1)
     page_size: int = Field(ge=1, le=100)
