@@ -256,6 +256,7 @@ class Transfer(Base):
     approval_idempotency_key: Mapped[str | None] = mapped_column(
         String(128), nullable=True, unique=True
     )
+    approval_payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     dispatch_idempotency_key: Mapped[str | None] = mapped_column(
         String(128), nullable=True, unique=True
     )

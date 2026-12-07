@@ -433,6 +433,38 @@ def _lock_transfer(db: Session, transfer_id: UUID) -> Transfer:
     return transfer
 
 
+def _check_step_idempotency(
+    db: Session,
+    *,
+    transfer: Transfer,
+    clean_key: str | None,
+    req_hash: str,
+    step_label: str,
+    stored_key: str | None,
+    stored_hash: str | None,
+    key_column: object,
+) -> bool:
+    """Return True if this call is an exact idempotent replay; raise 409 on any key conflict."""
+    if clean_key is None:
+        return False
+    if stored_key == clean_key:
+        if stored_hash == req_hash:
+            return True
+        raise AppError(
+            status_code=409,
+            code="IDEMPOTENCY_KEY_CONFLICT",
+            message=f"{step_label} Idempotency-Key was already used with a different payload.",
+        )
+    other = db.scalar(select(Transfer.id).where(key_column == clean_key))  # type: ignore[arg-type]
+    if other is not None:
+        raise AppError(
+            status_code=409,
+            code="IDEMPOTENCY_KEY_CONFLICT",
+            message=f"{step_label} Idempotency-Key was already used on another transfer.",
+        )
+    return False
+
+
 def approve_transfer(
     db: Session,
     ctx: AuthContext,
@@ -444,25 +476,31 @@ def approve_transfer(
 ) -> TransferRecord:
     """Authorise transfer and reserve eligible source batches atomically using row locks."""
     clean_key = idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
+    req_hash = _payload_hash(
+        {
+            "transfer_id": str(transfer_id),
+            "approved_qty": payload.approved_qty,
+            "notes": payload.notes or None,
+        }
+    )
     today = as_of_date or date.today()
 
     try:
         transfer = _lock_transfer(db, transfer_id)
         ctx.require_facility_access(transfer.source_facility_id, allowed_roles=DONOR_ACTION_ROLES)
 
-        # Idempotent replay check for approval
-        if (
-            clean_key is not None
-            and transfer.approval_idempotency_key is not None
-            and transfer.approval_idempotency_key == clean_key
+        # Idempotent replay & cross-transfer conflict check for approval
+        if _check_step_idempotency(
+            db,
+            transfer=transfer,
+            clean_key=clean_key,
+            req_hash=req_hash,
+            step_label="Approval",
+            stored_key=transfer.approval_idempotency_key,
+            stored_hash=transfer.approval_payload_hash,
+            key_column=Transfer.approval_idempotency_key,
         ):
-            if transfer.approved_qty == payload.approved_qty:
-                return _hydrate_transfers(db, [transfer])[0]
-            raise AppError(
-                status_code=409,
-                code="IDEMPOTENCY_KEY_CONFLICT",
-                message="Approval Idempotency-Key was already used with a different quantity.",
-            )
+            return _hydrate_transfers(db, [transfer])[0]
 
         if transfer.status != TransferStatus.REQUESTED.value:
             raise AppError(
@@ -593,6 +631,7 @@ def approve_transfer(
         transfer.approved_qty = payload.approved_qty
         transfer.approved_by_id = ctx.user.id
         transfer.approval_idempotency_key = clean_key
+        transfer.approval_payload_hash = req_hash if clean_key is not None else None
         transfer.updated_at = _utcnow()
 
         record_audit_event(
@@ -611,12 +650,31 @@ def approve_transfer(
                 "notes": payload.notes,
                 "reservations": allocated_summary,
                 "donor_protected_stock": donor_protected,
+                "idempotency_key": clean_key,
             },
         )
 
         db.commit()
         db.refresh(transfer)
         return _hydrate_transfers(db, [transfer])[0]
+    except IntegrityError as exc:
+        db.rollback()
+        if clean_key is not None:
+            existing = db.scalar(
+                select(Transfer).where(Transfer.approval_idempotency_key == clean_key)
+            )
+            if (
+                existing is not None
+                and existing.id == transfer_id
+                and existing.approval_payload_hash == req_hash
+            ):
+                return _hydrate_transfers(db, [existing])[0]
+            raise AppError(
+                status_code=409,
+                code="IDEMPOTENCY_KEY_CONFLICT",
+                message="Approval Idempotency-Key conflict.",
+            ) from exc
+        raise
     except Exception:
         db.rollback()
         raise
@@ -685,24 +743,17 @@ def dispatch_transfer(
         transfer = _lock_transfer(db, transfer_id)
         ctx.require_facility_access(transfer.source_facility_id, allowed_roles=DONOR_ACTION_ROLES)
 
-        if clean_key is not None:
-            if transfer.dispatch_idempotency_key == clean_key:
-                if transfer.dispatch_payload_hash == req_hash:
-                    return _hydrate_transfers(db, [transfer])[0]
-                raise AppError(
-                    status_code=409,
-                    code="IDEMPOTENCY_KEY_CONFLICT",
-                    message="Dispatch Idempotency-Key was already used with a different payload.",
-                )
-            other = db.scalar(
-                select(Transfer.id).where(Transfer.dispatch_idempotency_key == clean_key)
-            )
-            if other is not None:
-                raise AppError(
-                    status_code=409,
-                    code="IDEMPOTENCY_KEY_CONFLICT",
-                    message="Dispatch Idempotency-Key was already used on another transfer.",
-                )
+        if _check_step_idempotency(
+            db,
+            transfer=transfer,
+            clean_key=clean_key,
+            req_hash=req_hash,
+            step_label="Dispatch",
+            stored_key=transfer.dispatch_idempotency_key,
+            stored_hash=transfer.dispatch_payload_hash,
+            key_column=Transfer.dispatch_idempotency_key,
+        ):
+            return _hydrate_transfers(db, [transfer])[0]
 
         if transfer.status != TransferStatus.APPROVED.value:
             raise AppError(
@@ -840,24 +891,17 @@ def receive_transfer(
             transfer.destination_facility_id, allowed_roles=RECIPIENT_ACTION_ROLES
         )
 
-        if clean_key is not None:
-            if transfer.receipt_idempotency_key == clean_key:
-                if transfer.receipt_payload_hash == req_hash:
-                    return _hydrate_transfers(db, [transfer])[0]
-                raise AppError(
-                    status_code=409,
-                    code="IDEMPOTENCY_KEY_CONFLICT",
-                    message="Receipt Idempotency-Key was already used with a different payload.",
-                )
-            other = db.scalar(
-                select(Transfer.id).where(Transfer.receipt_idempotency_key == clean_key)
-            )
-            if other is not None:
-                raise AppError(
-                    status_code=409,
-                    code="IDEMPOTENCY_KEY_CONFLICT",
-                    message="Receipt Idempotency-Key was already used on another transfer.",
-                )
+        if _check_step_idempotency(
+            db,
+            transfer=transfer,
+            clean_key=clean_key,
+            req_hash=req_hash,
+            step_label="Receipt",
+            stored_key=transfer.receipt_idempotency_key,
+            stored_hash=transfer.receipt_payload_hash,
+            key_column=Transfer.receipt_idempotency_key,
+        ):
+            return _hydrate_transfers(db, [transfer])[0]
 
         if transfer.status != TransferStatus.DISPATCHED.value:
             raise AppError(
