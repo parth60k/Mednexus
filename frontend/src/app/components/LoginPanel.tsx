@@ -6,7 +6,8 @@ import { apiClient, ApiClientError } from "../api/client";
 const DEMO_ACCOUNTS = [
   { label: "Network Coordinator (All Pune Facilities)", email: "coordinator@mednexus.demo" },
   { label: "Administrator / Approver", email: "approver@mednexus.demo" },
-  { label: "Deccan Hospital Pharmacist (Scoped)", email: "pharmacist.sahyadri@mednexus.demo" },
+  { label: "Deccan Hospital Pharmacist (Recipient)", email: "pharmacist.sahyadri@mednexus.demo" },
+  { label: "Chakan Warehouse Procurement (Donor)", email: "procurement.chakan@mednexus.demo" },
 ];
 
 export function LoginPanel({ onAuthenticated }: { onAuthenticated: (session: LoginResponse) => void }) {

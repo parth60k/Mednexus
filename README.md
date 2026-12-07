@@ -73,7 +73,7 @@ All seeded accounts use password `DemoPass123!`:
 - `procurement.chakan@mednexus.demo` — `procurement_officer` (scoped to Chakan Central Medical Warehouse)
 - `pharmacist.aundh@mednexus.demo` — `pharmacist` (scoped to Aundh Community Hospital)
 
-### Implemented API Endpoints (Phases 1–4)
+### Implemented API Endpoints (Phases 1–5)
 - `GET /api/health` — service, DB readiness, and AI mode (`deterministic`)
 - `POST /api/auth/login` & `GET /api/auth/me` — JWT auth and facility-scoped memberships
 - `GET /api/facilities` — facility-scoped geographic discovery list with simulated Pune coordinates, Phase 2 reconciled usable stock, risk levels, and filters (`facility_type`, `medicine_id`, `risk_level`, `search`)
@@ -85,7 +85,22 @@ All seeded accounts use password `DemoPass123!`:
 - `GET /api/shortages` — deterministic days-of-cover, lead-time/safety-buffer risk levels, and explicit `no_consumption`/`insufficient_data` states
 - `GET /api/matching/sources` — deterministic constrained supply source discovery returning ranked `eligible_sources` and explained `excluded_sources`
 - `POST /api/simulations` — strictly non-mutating disruption simulator (`demand_spike`, `supplier_delay`, `batch_recall`) with before/after deltas and hypothetical recovery recommendations
+- `GET /api/transfers` & `GET /api/transfers/{transfer_id}` — facility-scoped transfer queue, batch reservations, and audit-derived lifecycle timeline
+- `POST /api/transfers` — create a transfer request (supports `Idempotency-Key`; recalculates authoritative eligibility server-side; never deducts stock)
+- `POST /api/transfers/{transfer_id}/approve` — donor-side approval (supports `Idempotency-Key`; locks source batches `FOR UPDATE` in FEFO order and creates active reservations atomically)
+- `POST /api/transfers/{transfer_id}/reject` — donor-side rejection with explicit reason
+- `POST /api/transfers/{transfer_id}/dispatch` — donor-side full dispatch (deducts source `on_hand` and fulfills reservation; **never** increases recipient inventory)
+- `POST /api/transfers/{transfer_id}/receive` — recipient-side verified receipt (reconciles only confirmed `received_qty` into recipient inventory while preserving source batch number & expiry provenance)
 - `GET /api/audit` — facility-scoped immutable audit event trail
+
+### Transfer Lifecycle, RBAC & Golden-Path Demo (Phase 5)
+- **State Machine:** `requested → approved → dispatched → received` (or `requested → rejected`). Every transition is validated server-side and writes an atomic `AuditEvent` in the same database transaction.
+- **Role Boundaries:**
+  - Recipient-side (`pharmacist`, `procurement_officer`, `network_coordinator`, `administrator`) creates transfer requests for their facility.
+  - Donor-side (`pharmacist`, `procurement_officer`, `administrator`) approves/rejects and dispatches (non-admin requesters cannot self-approve).
+  - Recipient-side (`pharmacist`, `procurement_officer`, `administrator`) confirms verified receipt.
+- **Idempotency:** `POST /api/transfers` and `POST /api/transfers/{id}/approve` honor `Idempotency-Key` backed by unique database constraints; identical replays return the existing transfer cleanly while reusing a key with a different payload returns `409 IDEMPOTENCY_KEY_CONFLICT`.
+- **Golden-Path Demo:** Sign in as `pharmacist.sahyadri@mednexus.demo` (`DemoPass123!`) → open **Supply Matching** → request 85 pens of Insulin Glargine from **Chakan Central Medical Warehouse** → sign in as `procurement.chakan@mednexus.demo` → open **Transfers**, **Approve & Reserve Stock**, then **Record Dispatch** → sign back in as `pharmacist.sahyadri@mednexus.demo` → **Confirm Receipt & Reconcile Stock** and inspect the audit timeline.
 
 ### Supply Matching & Disruption Simulator (Phase 4)
 - **Eligibility Rules:** Hard constraints always precede ranking. Expired, quarantined, recalled, unverified, and already-reserved stock is excluded via Phase 2 reconciliation; batches with `< 14` days expiry margin are excluded under a conservative transit-window rule; donor safety stock (`ceil(donor_ADC * (lead_time_days + safety_buffer_days))`) is strictly protected; requesting facilities never self-donate.

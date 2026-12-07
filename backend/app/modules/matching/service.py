@@ -324,9 +324,9 @@ def find_supply_sources(
             details={"medicine_id": str(medicine_id)},
         )
 
-    # Bulk-load scoped facilities, batches for medicine, active reservations, and consumption
-    scoped_ids = ctx.get_scoped_facility_ids(db)
-    fac_rows = db.scalars(select(Facility).where(Facility.id.in_(scoped_ids))).all()
+    # Bulk-load active network facilities for donor discovery (destination access already enforced)
+    fac_rows = db.scalars(select(Facility)).all()
+    fac_ids = [f.id for f in fac_rows]
     fac_snapshots = [
         FacilitySnapshot(
             id=f.id,
@@ -344,7 +344,7 @@ def find_supply_sources(
 
     batch_rows = db.scalars(
         select(Batch).where(
-            Batch.facility_id.in_(scoped_ids),
+            Batch.facility_id.in_(fac_ids),
             Batch.medicine_id == medicine_id,
         )
     ).all()
@@ -372,7 +372,7 @@ def find_supply_sources(
             func.count(Consumption.id),
         )
         .where(
-            Consumption.facility_id.in_(scoped_ids),
+            Consumption.facility_id.in_(fac_ids),
             Consumption.medicine_id == medicine_id,
         )
         .group_by(Consumption.facility_id)

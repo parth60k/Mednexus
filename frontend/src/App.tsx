@@ -1,23 +1,26 @@
 import { useState } from "react";
 import type { LoginResponse, UserProfile } from "@contracts/api";
-import { FlaskConical, GitCompareArrows, LogOut, Map as MapIcon } from "lucide-react";
+import { ArrowLeftRight, FlaskConical, GitCompareArrows, LogOut, Map as MapIcon } from "lucide-react";
 import { LoginPanel } from "./app/components/LoginPanel";
 import { NetworkMapPage } from "./app/pages/NetworkMapPage";
 import { SimulatorPage } from "./app/pages/SimulatorPage";
 import { SupplyMatchingPage } from "./app/pages/SupplyMatchingPage";
+import { TransfersPage } from "./app/pages/TransfersPage";
 
-type ActiveTab = "map" | "matching" | "simulator";
+type ActiveTab = "map" | "matching" | "simulator" | "transfers";
 
 const TAB_TITLES: Record<ActiveTab, string> = {
   map: "Geographic Supply Discovery",
   matching: "Constrained Supply Matching",
   simulator: "Disruption Simulator (Non-Mutating)",
+  transfers: "Inter-Facility Transfer Coordination",
 };
 
 export function App() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>("map");
+  const [lastCreatedTransferId, setLastCreatedTransferId] = useState<string | null>(null);
 
   const handleAuthenticated = (session: LoginResponse) => {
     setToken(session.access_token);
@@ -28,6 +31,7 @@ export function App() {
     setToken(null);
     setUser(null);
     setActiveTab("map");
+    setLastCreatedTransferId(null);
   };
 
   if (!token || !user) {
@@ -69,6 +73,15 @@ export function App() {
             <FlaskConical size={16} aria-hidden="true" />
             <span>Disruption Simulator</span>
           </button>
+          <button
+            type="button"
+            className={`app-nav-item ${activeTab === "transfers" ? "app-nav-item--active" : ""}`}
+            aria-current={activeTab === "transfers" ? "page" : undefined}
+            onClick={() => setActiveTab("transfers")}
+          >
+            <ArrowLeftRight size={16} aria-hidden="true" />
+            <span>Transfers</span>
+          </button>
         </nav>
       </aside>
 
@@ -88,8 +101,23 @@ export function App() {
 
         <main>
           {activeTab === "map" && <NetworkMapPage token={token} />}
-          {activeTab === "matching" && <SupplyMatchingPage token={token} />}
+          {activeTab === "matching" && (
+            <SupplyMatchingPage
+              token={token}
+              onTransferCreated={(id) => {
+                setLastCreatedTransferId(id);
+                setActiveTab("transfers");
+              }}
+            />
+          )}
           {activeTab === "simulator" && <SimulatorPage token={token} />}
+          {activeTab === "transfers" && (
+            <TransfersPage
+              token={token}
+              user={user}
+              initialTransferId={lastCreatedTransferId}
+            />
+          )}
         </main>
       </div>
     </div>

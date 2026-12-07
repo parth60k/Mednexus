@@ -12,6 +12,14 @@ import type {
   SimulationRequest,
   SimulationResponse,
   SupplyMatchResponse,
+  TransferApproveRequest,
+  TransferCreateRequest,
+  TransferDispatchRequest,
+  TransferListResponse,
+  TransferReceiveRequest,
+  TransferRecord,
+  TransferRejectRequest,
+  TransferStatus,
   UserProfile,
 } from "@contracts/api";
 import { API_ROUTES } from "@contracts/api";
@@ -150,6 +158,76 @@ export const apiClient = {
   runSimulation(token: string, payload: SimulationRequest): Promise<SimulationResponse> {
     return requestJson<SimulationResponse>(
       API_ROUTES.simulations,
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    );
+  },
+
+  getTransfers(token: string, status?: TransferStatus | ""): Promise<TransferListResponse> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return requestJson<TransferListResponse>(`${API_ROUTES.transfers}${qs}`, { method: "GET" }, token);
+  },
+
+  createTransfer(
+    token: string,
+    payload: TransferCreateRequest,
+    idempotencyKey?: string,
+  ): Promise<TransferRecord> {
+    const headers: Record<string, string> = {};
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    return requestJson<TransferRecord>(
+      API_ROUTES.transfers,
+      { method: "POST", body: JSON.stringify(payload), headers },
+      token,
+    );
+  },
+
+  approveTransfer(
+    token: string,
+    transferId: string,
+    payload: TransferApproveRequest,
+    idempotencyKey?: string,
+  ): Promise<TransferRecord> {
+    const headers: Record<string, string> = {};
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    return requestJson<TransferRecord>(
+      API_ROUTES.approveTransfer(transferId),
+      { method: "POST", body: JSON.stringify(payload), headers },
+      token,
+    );
+  },
+
+  rejectTransfer(
+    token: string,
+    transferId: string,
+    payload: TransferRejectRequest,
+  ): Promise<TransferRecord> {
+    return requestJson<TransferRecord>(
+      API_ROUTES.rejectTransfer(transferId),
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    );
+  },
+
+  dispatchTransfer(
+    token: string,
+    transferId: string,
+    payload: TransferDispatchRequest,
+  ): Promise<TransferRecord> {
+    return requestJson<TransferRecord>(
+      API_ROUTES.dispatchTransfer(transferId),
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    );
+  },
+
+  receiveTransfer(
+    token: string,
+    transferId: string,
+    payload: TransferReceiveRequest,
+  ): Promise<TransferRecord> {
+    return requestJson<TransferRecord>(
+      API_ROUTES.receiveTransfer(transferId),
       { method: "POST", body: JSON.stringify(payload) },
       token,
     );

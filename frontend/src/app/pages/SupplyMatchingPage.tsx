@@ -9,7 +9,13 @@ import { AlertCircle, CheckCircle2, Info, Search, XCircle } from "lucide-react";
 import { apiClient, ApiClientError } from "../api/client";
 import { FacilityTypeBadge, StatusBadge } from "../components/StatusBadge";
 
-export function SupplyMatchingPage({ token }: { token: string }) {
+export function SupplyMatchingPage({
+  token,
+  onTransferCreated,
+}: {
+  token: string;
+  onTransferCreated?: (transferId: string) => void;
+}) {
   const [facilities, setFacilities] = useState<FacilitySummary[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [shortages, setShortages] = useState<ShortageAssessment[]>([]);
@@ -23,6 +29,12 @@ export function SupplyMatchingPage({ token }: { token: string }) {
   const [loading, setLoading] = useState(false);
   const [initLoading, setInitLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [requestingDonorId, setRequestingDonorId] = useState<string | null>(null);
+  const [requestQty, setRequestQty] = useState("");
+  const [requestReason, setRequestReason] = useState("Shortage replenishment transfer");
+  const [requestSubmitting, setRequestSubmitting] = useState(false);
+  const [requestFeedback, setRequestFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +96,40 @@ export function SupplyMatchingPage({ token }: { token: string }) {
       setResult(null);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleSubmitTransferRequest(sourceFacilityId: string) {
+    const qty = Number(requestQty);
+    if (!Number.isInteger(qty) || qty < 1) {
+      setError("Requested transfer quantity must be a positive whole number.");
+      return;
+    }
+    setRequestSubmitting(true);
+    setError(null);
+    setRequestFeedback(null);
+    try {
+      const idemKey = `ui-trf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const created = await apiClient.createTransfer(
+        token,
+        {
+          source_facility_id: sourceFacilityId,
+          destination_facility_id: destinationId,
+          medicine_id: medicineId,
+          requested_qty: qty,
+          reason: requestReason.trim() || null,
+        },
+        idemKey,
+      );
+      setRequestFeedback(`Transfer request ${created.id.slice(0, 8)} created (status: requested).`);
+      setRequestingDonorId(null);
+      onTransferCreated?.(created.id);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Failed to create transfer request.",
+      );
+    } finally {
+      setRequestSubmitting(false);
     }
   }
 
@@ -202,6 +248,13 @@ export function SupplyMatchingPage({ token }: { token: string }) {
         </div>
       )}
 
+      {requestFeedback && (
+        <div className="sim-banner" role="status">
+          <CheckCircle2 size={16} aria-hidden="true" />
+          <span>{requestFeedback}</span>
+        </div>
+      )}
+
       {result && !loading && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
           <section className="panel-card" aria-label="Eligible supply sources">
@@ -255,6 +308,70 @@ export function SupplyMatchingPage({ token }: { token: string }) {
                         <li key={f}>{f}</li>
                       ))}
                     </ul>
+                    {requestingDonorId === src.source_facility_id ? (
+                      <div
+                        style={{
+                          marginTop: "0.5rem",
+                          paddingTop: "0.5rem",
+                          borderTop: "1px solid var(--app-border)",
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "0.5rem",
+                          alignItems: "flex-end",
+                        }}
+                      >
+                        <div className="filter-field" style={{ minWidth: "110px" }}>
+                          <label htmlFor={`req-qty-${src.source_facility_id}`}>Request qty</label>
+                          <input
+                            id={`req-qty-${src.source_facility_id}`}
+                            type="number"
+                            min={1}
+                            max={src.safe_transferable_qty}
+                            value={requestQty}
+                            onChange={(e) => setRequestQty(e.target.value)}
+                          />
+                        </div>
+                        <div className="filter-field" style={{ flex: "2 1 180px" }}>
+                          <label htmlFor={`req-reason-${src.source_facility_id}`}>Reason</label>
+                          <input
+                            id={`req-reason-${src.source_facility_id}`}
+                            type="text"
+                            value={requestReason}
+                            onChange={(e) => setRequestReason(e.target.value)}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn--primary"
+                          disabled={requestSubmitting}
+                          onClick={() => void handleSubmitTransferRequest(src.source_facility_id)}
+                        >
+                          {requestSubmitting ? "Submitting..." : "Submit Transfer Request"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setRequestingDonorId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ marginTop: "0.4rem" }}>
+                        <button
+                          type="button"
+                          className="btn btn--primary"
+                          onClick={() => {
+                            setRequestingDonorId(src.source_facility_id);
+                            setRequestQty(String(src.safe_transferable_qty));
+                            setRequestFeedback(null);
+                            setError(null);
+                          }}
+                        >
+                          Request Transfer
+                        </button>
+                      </div>
+                    )}
                   </article>
                 ))
               )}
