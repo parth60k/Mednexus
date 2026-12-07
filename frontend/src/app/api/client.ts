@@ -263,8 +263,26 @@ export const apiClient = {
     );
   },
 
-  getTransfers(token: string, status?: TransferStatus | ""): Promise<TransferListResponse> {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  getTransfers(
+    token: string,
+    statusOrOptions?:
+      | TransferStatus
+      | ""
+      | {
+          status?: TransferStatus | "";
+          page?: number;
+          page_size?: number;
+        },
+  ): Promise<TransferListResponse> {
+    const params = new URLSearchParams();
+    if (typeof statusOrOptions === "string") {
+      if (statusOrOptions) params.set("status", statusOrOptions);
+    } else if (statusOrOptions) {
+      if (statusOrOptions.status) params.set("status", statusOrOptions.status);
+      if (statusOrOptions.page) params.set("page", String(statusOrOptions.page));
+      if (statusOrOptions.page_size) params.set("page_size", String(statusOrOptions.page_size));
+    }
+    const qs = params.toString() ? `?${params.toString()}` : "";
     return requestJson<TransferListResponse>(`${API_ROUTES.transfers}${qs}`, { method: "GET" }, token);
   },
 

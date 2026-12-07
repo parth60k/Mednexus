@@ -24,6 +24,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    desc,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -136,6 +138,8 @@ class Batch(Base):
         Index("ix_batches_medicine_id", "medicine_id"),
         Index("ix_batches_expiry_date", "expiry_date"),
         Index("ix_batches_facility_medicine", "facility_id", "medicine_id"),
+        Index("ix_batches_expiry_sort", "expiry_date", "batch_no", "id"),
+        Index("ix_batches_facility_expiry_sort", "facility_id", "expiry_date", "batch_no", "id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -191,6 +195,7 @@ class Consumption(Base):
         CheckConstraint("period_days > 0", name="period_days_positive"),
         CheckConstraint("quantity_used >= 0", name="quantity_used_non_negative"),
         Index("ix_consumptions_facility_medicine", "facility_id", "medicine_id"),
+        Index("ix_consumptions_medicine_facility", "medicine_id", "facility_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -221,6 +226,8 @@ class Transfer(Base):
         Index("ix_transfers_source_facility_id", "source_facility_id"),
         Index("ix_transfers_destination_facility_id", "destination_facility_id"),
         Index("ix_transfers_medicine_id", "medicine_id"),
+        Index("ix_transfers_created_id_desc", desc("created_at"), desc("id")),
+        Index("ix_transfers_status_created_id_desc", "status", desc("created_at"), desc("id")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -275,6 +282,11 @@ class Reservation(Base):
         CheckConstraint("quantity > 0", name="quantity_positive"),
         Index("ix_reservations_batch_status", "batch_id", "status"),
         Index("ix_reservations_transfer_id", "transfer_id"),
+        Index(
+            "ix_reservations_active_batch",
+            "batch_id",
+            postgresql_where=text("status = 'active'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -304,6 +316,7 @@ class AuditEvent(Base):
         Index("ix_audit_events_entity", "entity_type", "entity_id"),
         Index("ix_audit_events_facility_id", "facility_id"),
         Index("ix_audit_events_action", "action"),
+        Index("ix_audit_events_facility_timestamp_desc", "facility_id", desc("timestamp")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

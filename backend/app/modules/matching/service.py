@@ -26,9 +26,9 @@ from app.modules.auth.rbac import AuthContext
 from app.modules.facilities.geo import haversine_km
 from app.modules.inventory.service import (
     MIN_TRANSFER_EXPIRY_MARGIN_DAYS,
+    active_reservations_subquery,
     classify_batch_buckets,
     evaluate_batch_eligibility,
-    get_active_reservation_totals,
 )
 from app.modules.shortages.service import compute_shortage_assessment
 
@@ -324,40 +324,67 @@ def find_supply_sources(
             details={"medicine_id": str(medicine_id)},
         )
 
-    # Load ONLY batches for this medicine, then load ONLY relevant facilities & consumption
-    batch_rows = db.scalars(select(Batch).where(Batch.medicine_id == medicine_id)).all()
-    relevant_facility_ids = {destination_facility_id} | {b.facility_id for b in batch_rows}
+    # Load ONLY required columns for batches of this medicine + active reservations in 1 SQL query
+    active_res_sq = active_reservations_subquery()
+    batch_rows = db.execute(
+        select(
+            Batch.id,
+            Batch.facility_id,
+            Batch.batch_no,
+            Batch.expiry_date,
+            Batch.on_hand,
+            Batch.verified_at,
+            Batch.status,
+            func.coalesce(active_res_sq.c.active_reserved, 0),
+        )
+        .select_from(Batch)
+        .outerjoin(active_res_sq, active_res_sq.c.batch_id == Batch.id)
+        .where(Batch.medicine_id == medicine_id)
+    ).all()
 
-    fac_rows = db.scalars(select(Facility).where(Facility.id.in_(relevant_facility_ids))).all()
+    relevant_facility_ids = {destination_facility_id} | {row[1] for row in batch_rows}
+
+    # Load ONLY required columns for relevant facilities (zero full ORM hydration)
+    fac_rows = db.execute(
+        select(
+            Facility.id,
+            Facility.name,
+            Facility.type,
+            Facility.status,
+            Facility.latitude,
+            Facility.longitude,
+            Facility.lead_time_days,
+            Facility.safety_buffer_days,
+        ).where(Facility.id.in_(relevant_facility_ids))
+    ).all()
     fac_snapshots = [
         FacilitySnapshot(
-            id=f.id,
-            name=f.name,
-            type=FacilityType(f.type),
-            status=f.status,
-            latitude=f.latitude,
-            longitude=f.longitude,
-            lead_time_days=f.lead_time_days,
-            safety_buffer_days=f.safety_buffer_days,
+            id=row[0],
+            name=row[1],
+            type=FacilityType(row[2]),
+            status=row[3],
+            latitude=float(row[4]),
+            longitude=float(row[5]),
+            lead_time_days=int(row[6]),
+            safety_buffer_days=int(row[7]),
         )
-        for f in fac_rows
+        for row in fac_rows
     ]
     dest_snap = next(f for f in fac_snapshots if f.id == destination_facility_id)
 
-    reserved_map = get_active_reservation_totals(db, [b.id for b in batch_rows])
     batch_snapshots = [
         BatchSnapshot(
-            id=b.id,
-            facility_id=b.facility_id,
-            medicine_id=b.medicine_id,
-            batch_no=b.batch_no,
-            expiry_date=b.expiry_date,
-            on_hand=b.on_hand,
-            verified_at=b.verified_at,
-            status=b.status,
-            active_reserved_qty=reserved_map.get(b.id, 0),
+            id=row[0],
+            facility_id=row[1],
+            medicine_id=medicine_id,
+            batch_no=row[2],
+            expiry_date=row[3],
+            on_hand=int(row[4]),
+            verified_at=row[5],
+            status=row[6],
+            active_reserved_qty=int(row[7]),
         )
-        for b in batch_rows
+        for row in batch_rows
     ]
 
     cons_rows = db.execute(
@@ -368,8 +395,8 @@ def find_supply_sources(
             func.count(Consumption.id),
         )
         .where(
-            Consumption.facility_id.in_(relevant_facility_ids),
             Consumption.medicine_id == medicine_id,
+            Consumption.facility_id.in_(relevant_facility_ids),
         )
         .group_by(Consumption.facility_id)
     ).all()

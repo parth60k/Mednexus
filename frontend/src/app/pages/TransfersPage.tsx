@@ -39,6 +39,9 @@ export interface TransfersPageProps {
 
 export function TransfersPage({ token, user, initialTransferId = null }: TransfersPageProps) {
   const [transfers, setTransfers] = useState<TransferRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
   const [statusFilter, setStatusFilter] = useState<TransferStatus | "">("");
   const [selectedId, setSelectedId] = useState<string | null>(initialTransferId);
 
@@ -57,8 +60,13 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getTransfers(token, statusFilter);
+      const res = await apiClient.getTransfers(token, {
+        status: statusFilter,
+        page,
+        page_size: pageSize,
+      });
       setTransfers(res.items);
+      setTotal(res.total);
       setSelectedId((prev) => {
         if (prev && res.items.some((t) => t.id === prev)) return prev;
         return res.items[0]?.id ?? null;
@@ -68,7 +76,7 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
     } finally {
       setLoading(false);
     }
-  }, [token, statusFilter]);
+  }, [token, statusFilter, page]);
 
   useEffect(() => {
     void loadTransfers();
@@ -118,7 +126,10 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
           <select
             id="transfer-status-filter"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as TransferStatus | "")}
+            onChange={(e) => {
+              setPage(1);
+              setStatusFilter(e.target.value as TransferStatus | "");
+            }}
           >
             <option value="">All statuses</option>
             <option value="requested">Requested</option>
@@ -165,7 +176,10 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
         <div className="map-workspace">
           <section className="panel-card" aria-label="Transfer queue">
             <div className="panel-header">
-              <h2 className="panel-title">Transfers ({transfers.length})</h2>
+              <h2 className="panel-title">
+                Transfers ({transfers.length}
+                {total > transfers.length ? ` of ${total}` : ""})
+              </h2>
             </div>
             <ul className="facility-list" role="listbox" aria-label="Transfers list">
               {transfers.map((trf) => {
@@ -200,6 +214,33 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
                 );
               })}
             </ul>
+            {total > pageSize && (
+              <div
+                className="filter-bar"
+                style={{ justifyContent: "space-between", padding: "0.75rem 1rem", margin: 0 }}
+                aria-label="Transfers pagination"
+              >
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </button>
+                <span className="facility-meta">
+                  Page {page} of {Math.max(1, Math.ceil(total / pageSize))}
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={page >= Math.ceil(total / pageSize)}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </section>
 
           {selected && (

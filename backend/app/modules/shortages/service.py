@@ -24,9 +24,9 @@ from app.contracts.schemas import (
     ShortageListResponse,
     ShortageRiskLevel,
 )
-from app.db.models import Batch, Consumption, Facility, Medicine
+from app.db.models import Consumption, Facility, Medicine
 from app.modules.auth.rbac import AuthContext
-from app.modules.inventory.service import classify_batch_buckets, get_active_reservation_totals
+from app.modules.inventory.service import aggregate_usable_stock_by_pair
 
 WATCH_MARGIN_DAYS = 5
 
@@ -158,61 +158,63 @@ def list_shortages(
     risk_level: ShortageRiskLevel | None = None,
     as_of_date: date | None = None,
 ) -> ShortageListResponse:
-    """Compute shortage assessments across scoped facilities without N+1 queries."""
+    """Compute shortage assessments across scoped facilities without N+1 queries or ORM bloat."""
+    target_facility_ids: list[UUID] | None
     if facility_id is not None:
         ctx.require_facility_access(facility_id)
         target_facility_ids = [facility_id]
+    elif ctx.is_network_scoped():
+        target_facility_ids = None
     else:
         target_facility_ids = ctx.get_scoped_facility_ids(db)
+        if not target_facility_ids:
+            return ShortageListResponse(items=[], total=0)
 
-    if not target_facility_ids:
+    # 1. Load only required columns for target facilities and medicines (no full ORM hydration)
+    fac_stmt = select(
+        Facility.id,
+        Facility.name,
+        Facility.type,
+        Facility.lead_time_days,
+        Facility.safety_buffer_days,
+    )
+    if target_facility_ids is not None:
+        fac_stmt = fac_stmt.where(Facility.id.in_(target_facility_ids))
+    facilities_map: dict[UUID, tuple[str, str, int, int]] = {
+        row[0]: (row[1], row[2], int(row[3]), int(row[4])) for row in db.execute(fac_stmt).all()
+    }
+    if not facilities_map:
         return ShortageListResponse(items=[], total=0)
 
-    # 1. Load target facilities and medicines in bulk
-    facilities_map: dict[UUID, Facility] = {
-        f.id: f
-        for f in db.scalars(select(Facility).where(Facility.id.in_(target_facility_ids))).all()
-    }
-    med_stmt = select(Medicine)
+    med_stmt = select(Medicine.id, Medicine.canonical_name, Medicine.unit)
     if medicine_id is not None:
         med_stmt = med_stmt.where(Medicine.id == medicine_id)
-    medicines_map: dict[UUID, Medicine] = {m.id: m for m in db.scalars(med_stmt).all()}
+    medicines_map: dict[UUID, tuple[str, str]] = {
+        row[0]: (row[1], row[2]) for row in db.execute(med_stmt).all()
+    }
 
-    # 2. Load relevant batches in one query and active reservations in one query
-    batch_stmt = select(Batch).where(Batch.facility_id.in_(target_facility_ids))
-    if medicine_id is not None:
-        batch_stmt = batch_stmt.where(Batch.medicine_id == medicine_id)
-    batches = db.scalars(batch_stmt).all()
-
-    reserved_map = get_active_reservation_totals(db, [b.id for b in batches])
-
-    usable_by_pair: dict[tuple[UUID, UUID], int] = {}
-    pairs: set[tuple[UUID, UUID]] = set()
-    for batch in batches:
-        pair = (batch.facility_id, batch.medicine_id)
-        pairs.add(pair)
-        buckets = classify_batch_buckets(
-            on_hand=batch.on_hand,
-            expiry_date=batch.expiry_date,
-            status=batch.status,
-            verified_at=batch.verified_at,
-            active_reserved_qty=reserved_map.get(batch.id, 0),
-            as_of_date=as_of_date,
-        )
-        usable_by_pair[pair] = usable_by_pair.get(pair, 0) + buckets.usable
+    # 2. Aggregate usable stock per (facility_id, medicine_id) directly in PostgreSQL
+    pair_stock_map = aggregate_usable_stock_by_pair(
+        db,
+        facility_ids=target_facility_ids,
+        medicine_id=medicine_id,
+        as_of_date=as_of_date,
+    )
+    usable_by_pair: dict[tuple[UUID, UUID], int] = {
+        pair: vals[0] for pair, vals in pair_stock_map.items()
+    }
+    pairs: set[tuple[UUID, UUID]] = set(usable_by_pair.keys())
 
     # 3. Load aggregated consumption history in one query
-    cons_stmt = (
-        select(
-            Consumption.facility_id,
-            Consumption.medicine_id,
-            func.coalesce(func.sum(Consumption.quantity_used), 0),
-            func.coalesce(func.sum(Consumption.period_days), 0),
-            func.count(Consumption.id),
-        )
-        .where(Consumption.facility_id.in_(target_facility_ids))
-        .group_by(Consumption.facility_id, Consumption.medicine_id)
-    )
+    cons_stmt = select(
+        Consumption.facility_id,
+        Consumption.medicine_id,
+        func.coalesce(func.sum(Consumption.quantity_used), 0),
+        func.coalesce(func.sum(Consumption.period_days), 0),
+        func.count(Consumption.id),
+    ).group_by(Consumption.facility_id, Consumption.medicine_id)
+    if target_facility_ids is not None:
+        cons_stmt = cons_stmt.where(Consumption.facility_id.in_(target_facility_ids))
     if medicine_id is not None:
         cons_stmt = cons_stmt.where(Consumption.medicine_id == medicine_id)
 
@@ -224,21 +226,23 @@ def list_shortages(
 
     assessments: list[ShortageAssessment] = []
     for f_id, m_id in pairs:
-        facility = facilities_map.get(f_id)
-        medicine = medicines_map.get(m_id)
-        if facility is None or medicine is None:
+        fac_info = facilities_map.get(f_id)
+        med_info = medicines_map.get(m_id)
+        if fac_info is None or med_info is None:
             continue
 
+        fac_name, fac_type, lead_days, safety_days = fac_info
+        med_name, med_unit = med_info
         total_consumed, total_days, record_count = consumption_map.get((f_id, m_id), (0, 0, 0))
         assessment = compute_shortage_assessment(
-            facility_id=facility.id,
-            facility_name=facility.name,
-            facility_type=FacilityType(facility.type),
-            lead_time_days=facility.lead_time_days,
-            safety_buffer_days=facility.safety_buffer_days,
-            medicine_id=medicine.id,
-            medicine_name=medicine.canonical_name,
-            medicine_unit=medicine.unit,
+            facility_id=f_id,
+            facility_name=fac_name,
+            facility_type=FacilityType(fac_type),
+            lead_time_days=lead_days,
+            safety_buffer_days=safety_days,
+            medicine_id=m_id,
+            medicine_name=med_name,
+            medicine_unit=med_unit,
             usable_stock=usable_by_pair.get((f_id, m_id), 0),
             total_consumed=total_consumed,
             total_observed_days=total_days,

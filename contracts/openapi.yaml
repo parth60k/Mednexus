@@ -1585,6 +1585,16 @@ components:
             $ref: "#/components/schemas/TransferRecord"
         total:
           type: integer
+          minimum: 0
+        page:
+          type: integer
+          minimum: 1
+          default: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
 
     AuditEventRecord:
       type: object

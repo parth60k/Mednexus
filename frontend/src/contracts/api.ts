@@ -409,6 +409,8 @@ export interface TransferRecord {
 export interface TransferListResponse {
   items: TransferRecord[];
   total: number;
+  page?: number;
+  page_size?: number;
 }
 
 // ---------------------------------------------------------------------------

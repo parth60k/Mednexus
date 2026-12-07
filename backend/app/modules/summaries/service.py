@@ -1,4 +1,15 @@
-"""Deterministic template summary service with bounded TTL+LRU cache and zero-LLM default."""
+"""Deterministic template summary service with bounded TTL+LRU cache and zero-LLM default.
+
+Cache safety guarantees:
+  - Bounded size (LRU eviction) and monotonic TTL expiration prevent unbounded memory growth.
+  - Cache keys include the caller's full authorization scope (user ID, primary role,
+    network-scoped flag, and sorted facility-role memberships) alongside context_type and
+    entity_id so one facility/role context can never receive another's cached summary.
+  - Only derived plain-text summaries are cached—never raw inventory, buckets, or shortages.
+  - Live authorization and deterministic fact computation execute before checking the cache,
+    and a hit is only reported when the freshly computed summary matches the cached entry,
+    preventing stale inventory or transfer state from ever being served.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +26,32 @@ from app.modules.auth.rbac import AuthContext
 from app.modules.shortages.service import list_shortages
 from app.modules.transfers.service import get_transfer
 
+SummaryCacheKey = tuple[
+    str,  # user_id
+    str,  # primary_role
+    bool,  # is_network_scoped
+    tuple[tuple[str, str], ...],  # sorted (facility_id, role) scope fingerprint
+    str,  # context_type
+    str,  # entity_id
+]
+
+
+def build_summary_cache_key(
+    ctx: AuthContext, context_type: str, entity_id: str
+) -> SummaryCacheKey:
+    """Build an authorization-scoped cache key so cross-facility or role changes never collide."""
+    scope_fingerprint = tuple(
+        sorted((str(fid), role.value) for fid, role in ctx.facility_roles.items())
+    )
+    return (
+        str(ctx.user.id),
+        ctx.primary_role,
+        ctx.is_network_scoped(),
+        scope_fingerprint,
+        context_type,
+        entity_id,
+    )
+
 
 class BoundedTTLCache:
     """Thread-safe bounded LRU cache with per-entry monotonic TTL eviction."""
@@ -23,9 +60,9 @@ class BoundedTTLCache:
         self._lock = threading.Lock()
         self._max_size = max_size
         self._ttl_seconds = ttl_seconds
-        self._store: OrderedDict[tuple[str, str, str], tuple[float, str]] = OrderedDict()
+        self._store: OrderedDict[SummaryCacheKey, tuple[float, str]] = OrderedDict()
 
-    def get_if_matching(self, key: tuple[str, str, str], value: str) -> bool:
+    def get_if_matching(self, key: SummaryCacheKey, value: str) -> bool:
         now = time.monotonic()
         with self._lock:
             self._evict_expired(now)
@@ -41,7 +78,7 @@ class BoundedTTLCache:
                 return True
             return False
 
-    def put(self, key: tuple[str, str, str], value: str) -> None:
+    def put(self, key: SummaryCacheKey, value: str) -> None:
         now = time.monotonic()
         with self._lock:
             self._evict_expired(now)
@@ -72,7 +109,7 @@ def generate_summary(
     db: Session, ctx: AuthContext, payload: SummaryRequest
 ) -> SummaryResponse:
     """Summarize already-computed facts in plain language using deterministic templates."""
-    cache_key = (str(ctx.user.id), payload.context_type, payload.entity_id)
+    cache_key = build_summary_cache_key(ctx, payload.context_type, payload.entity_id)
 
     if payload.context_type == "transfer":
         try:

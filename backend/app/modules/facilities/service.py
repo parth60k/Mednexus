@@ -30,6 +30,7 @@ from app.errors import AppError
 from app.modules.auth.rbac import AuthContext
 from app.modules.inventory.service import (
     aggregate_buckets,
+    aggregate_usable_stock_by_pair,
     classify_batch_buckets,
     get_active_reservation_totals,
 )
@@ -59,17 +60,16 @@ def list_facilities(
     as_of_date: date | None = None,
 ) -> FacilityListResponse:
     """List authorised facilities with map coordinates and Phase 2 reconciled stock summaries."""
-    scoped_ids = ctx.get_scoped_facility_ids(db)
-    if not scoped_ids:
-        return FacilityListResponse(
-            items=[], total=0, simulated_data_notice=SIMULATED_DATA_NOTICE
-        )
+    fac_stmt = select(Facility).order_by(Facility.name.asc())
+    is_network = ctx.is_network_scoped()
+    if not is_network:
+        scoped_ids = ctx.get_scoped_facility_ids(db)
+        if not scoped_ids:
+            return FacilityListResponse(
+                items=[], total=0, simulated_data_notice=SIMULATED_DATA_NOTICE
+            )
+        fac_stmt = fac_stmt.where(Facility.id.in_(scoped_ids))
 
-    fac_stmt = (
-        select(Facility)
-        .where(Facility.id.in_(scoped_ids))
-        .order_by(Facility.name.asc())
-    )
     if facility_type is not None:
         fac_stmt = fac_stmt.where(Facility.type == facility_type.value)
     if search:
@@ -85,31 +85,34 @@ def list_facilities(
         )
 
     fac_ids = [f.id for f in facilities]
+    fac_filter_ids: list[UUID] | None = (
+        None if (is_network and facility_type is None and not search) else fac_ids
+    )
 
-    # Bulk-load medicines, batches, active reservations, and consumption aggregates (zero N+1)
-    med_stmt = select(Medicine)
+    # Bulk-load medicines, SQL-aggregated usable stock, and consumption aggregates (zero N+1)
+    med_stmt = select(Medicine.id, Medicine.canonical_name, Medicine.unit)
     if medicine_id is not None:
         med_stmt = med_stmt.where(Medicine.id == medicine_id)
-    medicines_map: dict[UUID, Medicine] = {m.id: m for m in db.scalars(med_stmt).all()}
+    medicines_map: dict[UUID, tuple[str, str]] = {
+        row[0]: (row[1], row[2]) for row in db.execute(med_stmt).all()
+    }
 
-    batch_stmt = select(Batch).where(Batch.facility_id.in_(fac_ids))
-    if medicine_id is not None:
-        batch_stmt = batch_stmt.where(Batch.medicine_id == medicine_id)
-    batches = db.scalars(batch_stmt).all()
-
-    reserved_map = get_active_reservation_totals(db, [b.id for b in batches])
-
-    cons_stmt = (
-        select(
-            Consumption.facility_id,
-            Consumption.medicine_id,
-            func.coalesce(func.sum(Consumption.quantity_used), 0),
-            func.coalesce(func.sum(Consumption.period_days), 0),
-            func.count(Consumption.id),
-        )
-        .where(Consumption.facility_id.in_(fac_ids))
-        .group_by(Consumption.facility_id, Consumption.medicine_id)
+    pair_stock_map = aggregate_usable_stock_by_pair(
+        db,
+        facility_ids=fac_filter_ids,
+        medicine_id=medicine_id,
+        as_of_date=as_of_date,
     )
+
+    cons_stmt = select(
+        Consumption.facility_id,
+        Consumption.medicine_id,
+        func.coalesce(func.sum(Consumption.quantity_used), 0),
+        func.coalesce(func.sum(Consumption.period_days), 0),
+        func.count(Consumption.id),
+    ).group_by(Consumption.facility_id, Consumption.medicine_id)
+    if fac_filter_ids is not None:
+        cons_stmt = cons_stmt.where(Consumption.facility_id.in_(fac_filter_ids))
     if medicine_id is not None:
         cons_stmt = cons_stmt.where(Consumption.medicine_id == medicine_id)
 
@@ -122,23 +125,15 @@ def list_facilities(
     medicines_by_facility: dict[UUID, set[UUID]] = {fid: set() for fid in fac_ids}
     last_verified_by_facility: dict[UUID, datetime | None] = {fid: None for fid in fac_ids}
 
-    for batch in batches:
-        buckets = classify_batch_buckets(
-            on_hand=batch.on_hand,
-            expiry_date=batch.expiry_date,
-            status=batch.status,
-            verified_at=batch.verified_at,
-            active_reserved_qty=reserved_map.get(batch.id, 0),
-            as_of_date=as_of_date,
-        )
-        pair = (batch.facility_id, batch.medicine_id)
-        usable_by_pair[pair] = usable_by_pair.get(pair, 0) + buckets.usable
-        medicines_by_facility[batch.facility_id].add(batch.medicine_id)
-
-        if batch.verified_at is not None:
-            prev = last_verified_by_facility[batch.facility_id]
-            if prev is None or batch.verified_at > prev:
-                last_verified_by_facility[batch.facility_id] = batch.verified_at
+    for (f_id, m_id), (usable_sum, max_verified) in pair_stock_map.items():
+        if f_id not in medicines_by_facility:
+            continue
+        usable_by_pair[(f_id, m_id)] = usable_sum
+        medicines_by_facility[f_id].add(m_id)
+        if max_verified is not None:
+            prev = last_verified_by_facility[f_id]
+            if prev is None or max_verified > prev:
+                last_verified_by_facility[f_id] = max_verified
 
     for f_id, m_id in consumption_map:
         if f_id in medicines_by_facility:
@@ -155,9 +150,10 @@ def list_facilities(
         active_shortages = 0
 
         for m_id in med_ids:
-            med = medicines_map.get(m_id)
-            if med is None:
+            med_info = medicines_map.get(m_id)
+            if med_info is None:
                 continue
+            med_name, med_unit = med_info
             usable = usable_by_pair.get((fac.id, m_id), 0)
             total_usable += usable
             consumed, observed_days, count = consumption_map.get((fac.id, m_id), (0, 0, 0))
@@ -167,9 +163,9 @@ def list_facilities(
                 facility_type=FacilityType(fac.type),
                 lead_time_days=fac.lead_time_days,
                 safety_buffer_days=fac.safety_buffer_days,
-                medicine_id=med.id,
-                medicine_name=med.canonical_name,
-                medicine_unit=med.unit,
+                medicine_id=m_id,
+                medicine_name=med_name,
+                medicine_unit=med_unit,
                 usable_stock=usable,
                 total_consumed=consumed,
                 total_observed_days=observed_days,

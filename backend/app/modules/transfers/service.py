@@ -111,14 +111,22 @@ def _hydrate_transfers(db: Session, transfers: list[Transfer]) -> list[TransferR
     }
 
     fac_map = {
-        f.id: f.name for f in db.scalars(select(Facility).where(Facility.id.in_(fac_ids))).all()
+        row[0]: row[1]
+        for row in db.execute(
+            select(Facility.id, Facility.name).where(Facility.id.in_(fac_ids))
+        ).all()
     }
     med_map = {
-        m.id: m.canonical_name
-        for m in db.scalars(select(Medicine).where(Medicine.id.in_(med_ids))).all()
+        row[0]: row[1]
+        for row in db.execute(
+            select(Medicine.id, Medicine.canonical_name).where(Medicine.id.in_(med_ids))
+        ).all()
     }
     user_map = {
-        u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()
+        row[0]: row[1]
+        for row in db.execute(
+            select(User.id, User.full_name).where(User.id.in_(user_ids))
+        ).all()
     }
 
     res_rows = db.scalars(
@@ -226,7 +234,7 @@ def list_transfers(
     if not ctx.is_network_scoped():
         scoped_ids = ctx.get_scoped_facility_ids(db)
         if not scoped_ids:
-            return TransferListResponse(items=[], total=0)
+            return TransferListResponse(items=[], total=0, page=page, page_size=page_size)
         stmt = stmt.where(
             or_(
                 Transfer.source_facility_id.in_(scoped_ids),
@@ -250,7 +258,7 @@ def list_transfers(
         .limit(page_size)
     ).all()
     items = _hydrate_transfers(db, list(rows))
-    return TransferListResponse(items=items, total=int(total))
+    return TransferListResponse(items=items, total=int(total), page=page, page_size=page_size)
 
 
 def get_transfer(db: Session, ctx: AuthContext, transfer_id: UUID) -> TransferRecord:

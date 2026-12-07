@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, case, func, or_, select
+from sqlalchemy import ColumnElement, Subquery, and_, case, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.contracts.schemas import (
@@ -168,19 +168,116 @@ def evaluate_batch_eligibility(
 def get_active_reservation_totals(
     db: Session, batch_ids: list[UUID] | None = None
 ) -> dict[UUID, int]:
-    """Fetch active reserved quantities grouped by batch_id in a single query."""
-    stmt = (
-        select(Reservation.batch_id, func.coalesce(func.sum(Reservation.quantity), 0))
+    """Fetch active reserved quantities grouped by batch_id, chunked for large ID lists."""
+    if batch_ids is not None and not batch_ids:
+        return {}
+
+    if batch_ids is None:
+        stmt = (
+            select(Reservation.batch_id, func.coalesce(func.sum(Reservation.quantity), 0))
+            .where(Reservation.status == "active")
+            .group_by(Reservation.batch_id)
+        )
+        return {row[0]: int(row[1]) for row in db.execute(stmt).all()}
+
+    # Chunk defensively well below PostgreSQL's 65,535 bind-parameter protocol limit.
+    totals: dict[UUID, int] = {}
+    chunk_size = 5_000
+    for start in range(0, len(batch_ids), chunk_size):
+        chunk = batch_ids[start : start + chunk_size]
+        stmt = (
+            select(Reservation.batch_id, func.coalesce(func.sum(Reservation.quantity), 0))
+            .where(Reservation.status == "active", Reservation.batch_id.in_(chunk))
+            .group_by(Reservation.batch_id)
+        )
+        for row in db.execute(stmt).all():
+            totals[row[0]] = int(row[1])
+    return totals
+
+
+def active_reservations_subquery() -> Subquery:
+    """Reusable SQL subquery summing active reservation quantities per batch."""
+    return (
+        select(
+            Reservation.batch_id.label("batch_id"),
+            func.coalesce(func.sum(Reservation.quantity), 0).label("active_reserved"),
+        )
         .where(Reservation.status == "active")
         .group_by(Reservation.batch_id)
+        .subquery()
     )
-    if batch_ids is not None:
-        if not batch_ids:
-            return {}
-        stmt = stmt.where(Reservation.batch_id.in_(batch_ids))
 
-    rows = db.execute(stmt).all()
-    return {row[0]: int(row[1]) for row in rows}
+
+def _sql_bucket_expressions(
+    active_res_sq: Subquery, today: date
+) -> tuple[
+    ColumnElement[int],
+    ColumnElement[int],
+    ColumnElement[int],
+    ColumnElement[int],
+    ColumnElement[int],
+]:
+    """Return mutually exclusive SQL CASE expressions mirroring classify_batch_buckets()."""
+    is_expired = and_(Batch.on_hand > 0, Batch.expiry_date <= today)
+    is_quarantined = and_(
+        ~is_expired,
+        Batch.on_hand > 0,
+        Batch.status.in_([BatchStatus.QUARANTINED.value, BatchStatus.RECALLED.value]),
+    )
+    expired_expr = case((is_expired, Batch.on_hand), else_=0)
+    quarantined_expr = case((is_quarantined, Batch.on_hand), else_=0)
+    rem_after_q = Batch.on_hand - expired_expr - quarantined_expr
+    res_qty = func.coalesce(active_res_sq.c.active_reserved, 0)
+    reserved_expr = case((rem_after_q > 0, func.least(rem_after_q, res_qty)), else_=0)
+    rem_after_res = rem_after_q - reserved_expr
+    unverified_expr = case(
+        (and_(rem_after_res > 0, Batch.verified_at.is_(None)), rem_after_res),
+        else_=0,
+    )
+    usable_expr = rem_after_res - unverified_expr
+    return expired_expr, quarantined_expr, reserved_expr, unverified_expr, usable_expr
+
+
+def aggregate_usable_stock_by_pair(
+    db: Session,
+    *,
+    facility_ids: list[UUID] | None,
+    medicine_id: UUID | None = None,
+    as_of_date: date | None = None,
+) -> dict[tuple[UUID, UUID], tuple[int, datetime | None]]:
+    """Aggregate usable stock and latest verification per (facility_id, medicine_id) in SQL.
+
+    Avoids hydrating Batch ORM rows or passing large batch-ID IN lists to PostgreSQL,
+    while preserving exact mutually exclusive bucket semantics from classify_batch_buckets().
+    """
+    if facility_ids is not None and not facility_ids:
+        return {}
+
+    today = as_of_date or _today()
+    active_res_sq = active_reservations_subquery()
+    _, _, _, _, usable_expr = _sql_bucket_expressions(active_res_sq, today)
+
+    conditions: list[ColumnElement[bool]] = []
+    if facility_ids is not None:
+        conditions.append(Batch.facility_id.in_(facility_ids))
+    if medicine_id is not None:
+        conditions.append(Batch.medicine_id == medicine_id)
+
+    stmt = (
+        select(
+            Batch.facility_id,
+            Batch.medicine_id,
+            func.coalesce(func.sum(usable_expr), 0),
+            func.max(Batch.verified_at),
+        )
+        .select_from(Batch)
+        .outerjoin(active_res_sq, active_res_sq.c.batch_id == Batch.id)
+        .group_by(Batch.facility_id, Batch.medicine_id)
+    )
+    if conditions:
+        stmt = stmt.where(*conditions)
+
+    return {(row[0], row[1]): (int(row[2]), row[3]) for row in db.execute(stmt).all()}
 
 
 def _to_batch_inventory_item(
@@ -249,21 +346,25 @@ def list_inventory(
     page_size: int = 25,
     as_of_date: date | None = None,
 ) -> InventoryListResponse:
-    scoped_ids = ctx.get_scoped_facility_ids(db)
+    empty = StockBuckets(on_hand=0, expired=0, quarantined=0, reserved=0, unverified=0, usable=0)
+    target_facility_ids: list[UUID] | None
     if facility_id is not None:
         ctx.require_facility_access(facility_id)
         target_facility_ids = [facility_id]
+    elif ctx.is_network_scoped():
+        # Network-scoped users can view all facilities; omit redundant IN (all facility UUIDs)
+        target_facility_ids = None
     else:
-        target_facility_ids = scoped_ids
-
-    empty = StockBuckets(on_hand=0, expired=0, quarantined=0, reserved=0, unverified=0, usable=0)
-    if not target_facility_ids:
-        return InventoryListResponse(
-            items=[], total=0, page=page, page_size=page_size, aggregate_buckets=empty
-        )
+        target_facility_ids = ctx.get_scoped_facility_ids(db)
+        if not target_facility_ids:
+            return InventoryListResponse(
+                items=[], total=0, page=page, page_size=page_size, aggregate_buckets=empty
+            )
 
     today = as_of_date or _today()
-    conditions: list[ColumnElement[bool]] = [Batch.facility_id.in_(target_facility_ids)]
+    conditions: list[ColumnElement[bool]] = []
+    if target_facility_ids is not None:
+        conditions.append(Batch.facility_id.in_(target_facility_ids))
 
     if medicine_id is not None:
         conditions.append(Batch.medicine_id == medicine_id)
@@ -280,33 +381,14 @@ def list_inventory(
     search_pattern = f"%{search.strip()}%" if search and search.strip() else None
 
     # 1. SQL-level total count + mutually exclusive aggregate buckets across ALL filtered batches
-    active_res_sq = (
-        select(
-            Reservation.batch_id.label("batch_id"),
-            func.coalesce(func.sum(Reservation.quantity), 0).label("active_reserved"),
-        )
-        .where(Reservation.status == "active")
-        .group_by(Reservation.batch_id)
-        .subquery()
-    )
-
-    is_expired = and_(Batch.on_hand > 0, Batch.expiry_date <= today)
-    is_quarantined = and_(
-        ~is_expired,
-        Batch.on_hand > 0,
-        Batch.status.in_([BatchStatus.QUARANTINED.value, BatchStatus.RECALLED.value]),
-    )
-    expired_expr = case((is_expired, Batch.on_hand), else_=0)
-    quarantined_expr = case((is_quarantined, Batch.on_hand), else_=0)
-    rem_after_q = Batch.on_hand - expired_expr - quarantined_expr
-    res_qty = func.coalesce(active_res_sq.c.active_reserved, 0)
-    reserved_expr = case((rem_after_q > 0, func.least(rem_after_q, res_qty)), else_=0)
-    rem_after_res = rem_after_q - reserved_expr
-    unverified_expr = case(
-        (and_(rem_after_res > 0, Batch.verified_at.is_(None)), rem_after_res),
-        else_=0,
-    )
-    usable_expr = rem_after_res - unverified_expr
+    active_res_sq = active_reservations_subquery()
+    (
+        expired_expr,
+        quarantined_expr,
+        reserved_expr,
+        unverified_expr,
+        usable_expr,
+    ) = _sql_bucket_expressions(active_res_sq, today)
 
     agg_stmt = (
         select(
@@ -320,8 +402,9 @@ def list_inventory(
         )
         .select_from(Batch)
         .outerjoin(active_res_sq, active_res_sq.c.batch_id == Batch.id)
-        .where(*conditions)
     )
+    if conditions:
+        agg_stmt = agg_stmt.where(*conditions)
     if search_pattern is not None:
         agg_stmt = (
             agg_stmt.join(Batch.facility)
@@ -352,11 +435,9 @@ def list_inventory(
         )
 
     # 2. SQL-level paginated query for ONLY the requested page slice
-    page_stmt = (
-        select(Batch)
-        .options(joinedload(Batch.facility), joinedload(Batch.medicine))
-        .where(*conditions)
-    )
+    page_stmt = select(Batch).options(joinedload(Batch.facility), joinedload(Batch.medicine))
+    if conditions:
+        page_stmt = page_stmt.where(*conditions)
     if search_pattern is not None:
         page_stmt = (
             page_stmt.join(Batch.facility)
