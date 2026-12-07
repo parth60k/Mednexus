@@ -1,12 +1,23 @@
 import { useState } from "react";
 import type { LoginResponse, UserProfile } from "@contracts/api";
-import { LogOut, Map as MapIcon } from "lucide-react";
+import { FlaskConical, GitCompareArrows, LogOut, Map as MapIcon } from "lucide-react";
 import { LoginPanel } from "./app/components/LoginPanel";
 import { NetworkMapPage } from "./app/pages/NetworkMapPage";
+import { SimulatorPage } from "./app/pages/SimulatorPage";
+import { SupplyMatchingPage } from "./app/pages/SupplyMatchingPage";
+
+type ActiveTab = "map" | "matching" | "simulator";
+
+const TAB_TITLES: Record<ActiveTab, string> = {
+  map: "Geographic Supply Discovery",
+  matching: "Constrained Supply Matching",
+  simulator: "Disruption Simulator (Non-Mutating)",
+};
 
 export function App() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("map");
 
   const handleAuthenticated = (session: LoginResponse) => {
     setToken(session.access_token);
@@ -16,6 +27,7 @@ export function App() {
   const handleSignOut = () => {
     setToken(null);
     setUser(null);
+    setActiveTab("map");
   };
 
   if (!token || !user) {
@@ -30,16 +42,39 @@ export function App() {
           <span className="app-brand-sub">Supply Intelligence · Simulated Data</span>
         </div>
         <nav className="app-nav" aria-label="Primary sections">
-          <button type="button" className="app-nav-item app-nav-item--active" aria-current="page">
+          <button
+            type="button"
+            className={`app-nav-item ${activeTab === "map" ? "app-nav-item--active" : ""}`}
+            aria-current={activeTab === "map" ? "page" : undefined}
+            onClick={() => setActiveTab("map")}
+          >
             <MapIcon size={16} aria-hidden="true" />
             <span>Network Map</span>
+          </button>
+          <button
+            type="button"
+            className={`app-nav-item ${activeTab === "matching" ? "app-nav-item--active" : ""}`}
+            aria-current={activeTab === "matching" ? "page" : undefined}
+            onClick={() => setActiveTab("matching")}
+          >
+            <GitCompareArrows size={16} aria-hidden="true" />
+            <span>Supply Matching</span>
+          </button>
+          <button
+            type="button"
+            className={`app-nav-item ${activeTab === "simulator" ? "app-nav-item--active" : ""}`}
+            aria-current={activeTab === "simulator" ? "page" : undefined}
+            onClick={() => setActiveTab("simulator")}
+          >
+            <FlaskConical size={16} aria-hidden="true" />
+            <span>Disruption Simulator</span>
           </button>
         </nav>
       </aside>
 
       <div className="app-main">
         <header className="app-topbar">
-          <h1 className="app-topbar-title">Geographic Supply Discovery</h1>
+          <h1 className="app-topbar-title">{TAB_TITLES[activeTab]}</h1>
           <div className="app-topbar-meta">
             <span>
               {user.full_name} ({user.email})
@@ -52,7 +87,9 @@ export function App() {
         </header>
 
         <main>
-          <NetworkMapPage token={token} />
+          {activeTab === "map" && <NetworkMapPage token={token} />}
+          {activeTab === "matching" && <SupplyMatchingPage token={token} />}
+          {activeTab === "simulator" && <SimulatorPage token={token} />}
         </main>
       </div>
     </div>

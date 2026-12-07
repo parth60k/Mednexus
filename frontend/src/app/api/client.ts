@@ -3,10 +3,15 @@ import type {
   FacilityDetail,
   FacilityListResponse,
   FacilityType,
+  InventoryListResponse,
   LoginRequest,
   LoginResponse,
   MedicineListResponse,
+  ShortageListResponse,
   ShortageRiskLevel,
+  SimulationRequest,
+  SimulationResponse,
+  SupplyMatchResponse,
   UserProfile,
 } from "@contracts/api";
 import { API_ROUTES } from "@contracts/api";
@@ -100,6 +105,52 @@ export const apiClient = {
     return requestJson<FacilityDetail>(
       API_ROUTES.facilityDetail(facilityId),
       { method: "GET" },
+      token,
+    );
+  },
+
+  getShortages(token: string): Promise<ShortageListResponse> {
+    return requestJson<ShortageListResponse>(API_ROUTES.shortages, { method: "GET" }, token);
+  },
+
+  getInventory(token: string, pageSize = 100): Promise<InventoryListResponse> {
+    return requestJson<InventoryListResponse>(
+      `${API_ROUTES.inventory}?page_size=${pageSize}`,
+      { method: "GET" },
+      token,
+    );
+  },
+
+  getMatchingSources(
+    token: string,
+    params: {
+      destination_facility_id: string;
+      medicine_id: string;
+      needed_quantity?: number;
+      max_distance_km?: number;
+    },
+  ): Promise<SupplyMatchResponse> {
+    const qs = new URLSearchParams({
+      destination_facility_id: params.destination_facility_id,
+      medicine_id: params.medicine_id,
+    });
+    if (params.needed_quantity !== undefined) {
+      qs.set("needed_quantity", String(params.needed_quantity));
+    }
+    if (params.max_distance_km !== undefined) {
+      qs.set("max_distance_km", String(params.max_distance_km));
+    }
+    return requestJson<SupplyMatchResponse>(
+      `${API_ROUTES.matchingSources}?${qs.toString()}`,
+      { method: "GET" },
+      token,
+    );
+  },
+
+  runSimulation(token: string, payload: SimulationRequest): Promise<SimulationResponse> {
+    return requestJson<SimulationResponse>(
+      API_ROUTES.simulations,
+      { method: "POST", body: JSON.stringify(payload) },
       token,
     );
   },

@@ -73,7 +73,7 @@ All seeded accounts use password `DemoPass123!`:
 - `procurement.chakan@mednexus.demo` — `procurement_officer` (scoped to Chakan Central Medical Warehouse)
 - `pharmacist.aundh@mednexus.demo` — `pharmacist` (scoped to Aundh Community Hospital)
 
-### Implemented API Endpoints (Phases 1–3)
+### Implemented API Endpoints (Phases 1–4)
 - `GET /api/health` — service, DB readiness, and AI mode (`deterministic`)
 - `POST /api/auth/login` & `GET /api/auth/me` — JWT auth and facility-scoped memberships
 - `GET /api/facilities` — facility-scoped geographic discovery list with simulated Pune coordinates, Phase 2 reconciled usable stock, risk levels, and filters (`facility_type`, `medicine_id`, `risk_level`, `search`)
@@ -83,7 +83,17 @@ All seeded accounts use password `DemoPass123!`:
 - `POST /api/inventory/batches/{batch_id}/verify` — pharmacist/admin physical verification with explicit discrepancy adjustment & audit event
 - `GET /api/inventory/batches/{batch_id}/movements` — batch stock movement history
 - `GET /api/shortages` — deterministic days-of-cover, lead-time/safety-buffer risk levels, and explicit `no_consumption`/`insufficient_data` states
+- `GET /api/matching/sources` — deterministic constrained supply source discovery returning ranked `eligible_sources` and explained `excluded_sources`
+- `POST /api/simulations` — strictly non-mutating disruption simulator (`demand_spike`, `supplier_delay`, `batch_recall`) with before/after deltas and hypothetical recovery recommendations
 - `GET /api/audit` — facility-scoped immutable audit event trail
+
+### Supply Matching & Disruption Simulator (Phase 4)
+- **Eligibility Rules:** Hard constraints always precede ranking. Expired, quarantined, recalled, unverified, and already-reserved stock is excluded via Phase 2 reconciliation; batches with `< 14` days expiry margin are excluded under a conservative transit-window rule; donor safety stock (`ceil(donor_ADC * (lead_time_days + safety_buffer_days))`) is strictly protected; requesting facilities never self-donate.
+- **Deterministic Ranking:** Eligible donors are ranked by: (1) full recipient-gap coverage, (2) higher safe transferable quantity, (3) shorter straight-line Haversine distance (`km`; road travel time is not invented), (4) longer expiry margin, and (5) facility name tie-breaker.
+- **Non-Mutating Simulation Guarantee:** `POST /api/simulations` executes purely over read-only snapshots (`mutates_live_stock: false`) and never alters `batches`, `reservations`, `stock_movements`, `transfers`, or `audit_events`.
+  - `demand_spike`: multiplies observed consumption by `demand_multiplier` (`1.0 < m <= 10.0`) without modifying historical consumption records.
+  - `supplier_delay`: extends effective `lead_time_days` by `supplier_delay_days` (`1..90`) without counting unreceived incoming stock as usable inventory.
+  - `batch_recall`: excludes `recalled_batch_id` from hypothetical usable and transferable stock without quarantining or mutating the live batch.
 
 ### Geographic Supply Discovery Map (Phase 3)
 - Built with **Leaflet** + **React-Leaflet** using **OpenStreetMap** tiles (no API key or paid map service required).
