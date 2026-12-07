@@ -212,6 +212,8 @@ def get_facility_detail(
     as_of_date: date | None = None,
 ) -> FacilityDetail:
     """Return detailed facility drawer payload with per-medicine reconciled buckets."""
+    ctx.require_facility_access(facility_id)
+
     fac = db.get(Facility, facility_id)
     if fac is None:
         raise AppError(
@@ -220,8 +222,6 @@ def get_facility_detail(
             message="Facility not found.",
             details={"facility_id": str(facility_id)},
         )
-
-    ctx.require_facility_access(facility_id)
 
     today = as_of_date or date.today()
     expiring_cutoff = today + timedelta(days=EXPIRING_SOON_DAYS)

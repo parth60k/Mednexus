@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 
@@ -47,11 +48,14 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
     )
 
+    request_id_pattern = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
     @app.middleware("http")
     async def attach_security_and_request_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        incoming_id = request.headers.get("X-Request-ID", "").strip()
+        request_id = incoming_id if request_id_pattern.match(incoming_id) else str(uuid.uuid4())
         request.state.request_id = request_id
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id

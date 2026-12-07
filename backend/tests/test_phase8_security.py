@@ -435,3 +435,40 @@ def test_mass_assignment_sqli_headers_and_config_guards(client: TestClient) -> N
     # Reject insecure JWT algorithm configuration ("none")
     with pytest.raises(ValueError, match="Unsupported JWT_ALGORITHM"):
         Settings(jwt_algorithm="none")
+
+
+def test_security_headers_and_request_id_sanitization(client: TestClient) -> None:
+    """Malformed X-Request-ID headers must be rejected/replaced and security headers attached."""
+    evil_resp = client.get(
+        "/api/health",
+        headers={"X-Request-ID": "bad\r\nInjected-Header: evil <script>"},
+    )
+    assert evil_resp.status_code == 200
+    returned_id = evil_resp.headers["X-Request-ID"]
+    assert "Injected-Header" not in evil_resp.headers
+    assert "<script>" not in returned_id
+    assert len(returned_id) == 36  # regenerated UUID
+
+    valid_resp = client.get("/api/health", headers={"X-Request-ID": "req-trace_123.abc"})
+    assert valid_resp.headers["X-Request-ID"] == "req-trace_123.abc"
+    assert valid_resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert valid_resp.headers["X-Frame-Options"] == "DENY"
+
+
+def test_facility_existence_oracle_prevented_for_scoped_users(client: TestClient) -> None:
+    """Scoped users must receive 403 (not 404) for unknown facility UUIDs to prevent enumeration."""
+    sahyadri_token = _login(client, "pharmacist.sahyadri@mednexus.demo")
+    unknown_fac = str(uuid.uuid4())
+    insulin_id = str(det_uuid("med-insulin"))
+
+    detail_resp = client.get(
+        f"/api/facilities/{unknown_fac}",
+        headers={"Authorization": f"Bearer {sahyadri_token}"},
+    )
+    assert detail_resp.status_code == 403
+
+    match_resp = client.get(
+        f"/api/matching/sources?destination_facility_id={unknown_fac}&medicine_id={insulin_id}",
+        headers={"Authorization": f"Bearer {sahyadri_token}"},
+    )
+    assert match_resp.status_code == 403

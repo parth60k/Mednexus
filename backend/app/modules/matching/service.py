@@ -305,6 +305,8 @@ def find_supply_sources(
     as_of_date: date | None = None,
 ) -> SupplyMatchResponse:
     """Bulk-load network snapshot and return ranked eligible & excluded supply sources."""
+    ctx.require_facility_access(destination_facility_id)
+
     dest = db.get(Facility, destination_facility_id)
     if dest is None:
         raise AppError(
@@ -313,7 +315,6 @@ def find_supply_sources(
             message="Destination facility not found.",
             details={"facility_id": str(destination_facility_id)},
         )
-    ctx.require_facility_access(destination_facility_id)
 
     medicine = db.get(Medicine, medicine_id)
     if medicine is None:

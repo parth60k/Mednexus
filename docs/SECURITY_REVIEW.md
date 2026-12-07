@@ -49,7 +49,9 @@
 ## 3. Security Controls & HTTP Hardening
 
 - **CORS:** Explicit allowlist via `CORS_ORIGINS`; production startup rejects `*` or empty origins.
-- **Security Headers (`backend/app/main.py`):** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Request-ID`, and `Cache-Control: no-store` on `/api/auth/*`.
+- **Security Headers (`backend/app/main.py` & `frontend/nginx.conf`):** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()` (Nginx), sanitized `X-Request-ID` (`^[A-Za-z0-9._-]{1,64}$`, else regenerated UUID), and `Cache-Control: no-store` on `/api/auth/*`.
+- **Facility Existence Oracle Prevention:** `get_facility_detail()` and `find_supply_sources()` enforce `ctx.require_facility_access(...)` *before* database existence checks so scoped users receive `403` rather than `404` for unknown facility UUIDs.
+- **Dependency Security:** Frontend dependencies upgraded (`react-router-dom@7`, `vite@8`, `vitest@5`); `npm audit` reports **0 vulnerabilities** across both production and development dependencies.
 - **Production API Docs:** `/docs`, `/redoc`, and `/openapi.json` are automatically disabled when `APP_ENV=production`.
 - **Frontend Demo Guard:** Quick-fill demo credentials on `/login` are disabled in production builds unless `VITE_APP_MODE=simulated` is explicitly set (`frontend/Dockerfile` defaults to `VITE_APP_MODE=production`).
 
@@ -64,7 +66,7 @@ All security controls are verified against live PostgreSQL 16 in `backend/tests/
 - Rejection of expired, wrong-signature, `alg=none`, wrong-issuer, wrong-audience, wrong-type, non-UUID `sub`, and missing-`jti` JWTs.
 - Mandatory `401` enforcement across all 19 protected endpoints.
 - Cross-facility `403` isolation, coordinator write denial, self-approval denial, and non-escalation of `is_network_wide=True` on non-network roles.
-- Mass-assignment `422` rejection, SQL injection parameterization checks, security header assertions, and production `Settings` validation failures.
+- Mass-assignment `422` rejection, SQL injection parameterization checks, security header & `X-Request-ID` sanitization assertions, facility-existence oracle `403` checks, and production `Settings` validation failures (9/9 tests passing in `tests/test_phase8_security.py`).
 
 ---
 
