@@ -38,6 +38,21 @@ def test_health_endpoint_connected(client: TestClient) -> None:
     assert body["ai_mode"] == "deterministic"
 
 
+def test_health_endpoint_database_unavailable_returns_503(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.main.check_database_connection", lambda: False)
+    resp = client.get("/api/health")
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body["status"] == "degraded"
+    assert body["database"] == "unavailable"
+    assert body["api_version"] == "1.1.0-cookie-auth"
+    assert body["simulated_data"] is True
+    assert "postgres" not in resp.text.lower()
+    assert "traceback" not in resp.text.lower()
+
+
 def test_login_and_me_profile(client: TestClient) -> None:
     token = _login(client, "coordinator@mednexus.demo")
     me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})

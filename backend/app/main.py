@@ -106,8 +106,10 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     @app.get(f"{settings.api_prefix}/health", response_model=HealthResponse, tags=["System"])
-    def health() -> HealthResponse:
+    def health(response: Response) -> HealthResponse:
         db_ok = check_database_connection()
+        if not db_ok:
+            response.status_code = 503
         return HealthResponse(
             status="ok" if db_ok else "degraded",
             database="connected" if db_ok else "unavailable",
