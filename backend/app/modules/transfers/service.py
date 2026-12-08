@@ -19,7 +19,7 @@ from uuid import UUID
 
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import InstrumentedAttribute, Session, joinedload
 
 from app.contracts.schemas import (
     BatchStatus,
@@ -442,7 +442,7 @@ def _check_step_idempotency(
     step_label: str,
     stored_key: str | None,
     stored_hash: str | None,
-    key_column: object,
+    key_column: InstrumentedAttribute[str | None],
 ) -> bool:
     """Return True if this call is an exact idempotent replay; raise 409 on any key conflict."""
     if clean_key is None:
@@ -455,7 +455,7 @@ def _check_step_idempotency(
             code="IDEMPOTENCY_KEY_CONFLICT",
             message=f"{step_label} Idempotency-Key was already used with a different payload.",
         )
-    other = db.scalar(select(Transfer.id).where(key_column == clean_key))  # type: ignore[arg-type]
+    other = db.scalar(select(Transfer.id).where(key_column == clean_key))
     if other is not None:
         raise AppError(
             status_code=409,
