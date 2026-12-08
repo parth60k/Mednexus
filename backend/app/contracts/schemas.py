@@ -310,6 +310,8 @@ class ShortageAssessment(ContractModel):
 class ShortageListResponse(ContractModel):
     items: list[ShortageAssessment]
     total: int = Field(ge=0)
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=1, le=200)
 
 
 # ---------------------------------------------------------------------------

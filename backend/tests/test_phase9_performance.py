@@ -409,3 +409,81 @@ def test_summary_cache_bounded_ttl_auth_isolation_and_freshness(
     )
     assert third.cached is False
     assert third.summary_text != first.summary_text
+
+
+def test_shortages_sql_pagination_filters_ordering_and_large_dataset_isolation(
+    client: TestClient, seeded_db: Session
+) -> None:
+    """GET /api/shortages must paginate in SQL, filter before paging, and isolate facilities."""
+    coord_h = _login(client, "coordinator@mednexus.demo")
+    sahyadri_h = _login(client, "pharmacist.sahyadri@mednexus.demo")
+
+    # Add 30 synthetic facilities with batches & consumption so total pairs > 40
+    now = datetime.now(timezone.utc)
+    today = date.today()
+    med_id = det_uuid("med-insulin")
+    for i in range(30):
+        fid = uuid.uuid4()
+        seeded_db.add(
+            Facility(
+                id=fid,
+                name=f"Scale Clinic {i:02d}",
+                type="hospital",
+                address=f"Ward {i}, Pune (Simulated)",
+                latitude=18.52,
+                longitude=73.85,
+                status="active",
+                simulated_location=True,
+                lead_time_days=4,
+                safety_buffer_days=3,
+            )
+        )
+        seeded_db.flush()
+        seeded_db.add(
+            Batch(
+                id=uuid.uuid4(),
+                facility_id=fid,
+                medicine_id=med_id,
+                batch_no=f"SC-{i:02d}",
+                expiry_date=today + timedelta(days=120),
+                on_hand=10 + i * 20,
+                verified_at=now,
+                status="active",
+            )
+        )
+        seeded_db.add(
+            Consumption(
+                id=uuid.uuid4(),
+                facility_id=fid,
+                medicine_id=med_id,
+                period_days=30,
+                quantity_used=300,
+                recorded_at=now,
+            )
+        )
+    seeded_db.commit()
+
+    # Coordinator paginated across page 1 and page 2 with deterministic non-overlapping items
+    p1 = client.get("/api/shortages?page=1&page_size=10", headers=coord_h)
+    p2 = client.get("/api/shortages?page=2&page_size=10", headers=coord_h)
+    assert p1.status_code == 200 and p2.status_code == 200
+    j1, j2 = p1.json(), p2.json()
+    assert j1["total"] == j2["total"] >= 40
+    assert j1["page"] == 1 and j1["page_size"] == 10 and len(j1["items"]) == 10
+    assert j2["page"] == 2 and j2["page_size"] == 10 and len(j2["items"]) == 10
+
+    keys_1 = {(it["facility_id"], it["medicine_id"]) for it in j1["items"]}
+    keys_2 = {(it["facility_id"], it["medicine_id"]) for it in j2["items"]}
+    assert keys_1.isdisjoint(keys_2)
+
+    # Filter risk_level=critical applied BEFORE pagination
+    crit = client.get("/api/shortages?risk_level=critical&page=1&page_size=5", headers=coord_h)
+    assert crit.status_code == 200
+    cj = crit.json()
+    assert cj["total"] >= 1
+    assert all(it["risk_level"] == "critical" for it in cj["items"])
+
+    # Facility isolation: Sahyadri pharmacist sees ONLY Sahyadri pairs
+    sah = client.get("/api/shortages?page=1&page_size=50", headers=sahyadri_h)
+    assert sah.status_code == 200
+    assert all(it["facility_id"] == str(det_uuid("fac-sahyadri")) for it in sah.json()["items"])

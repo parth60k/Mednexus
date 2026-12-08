@@ -14,7 +14,7 @@ import math
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import Float, Numeric, and_, case, cast, func, literal, select, union
 from sqlalchemy.orm import Session
 
 from app.contracts.schemas import (
@@ -24,9 +24,9 @@ from app.contracts.schemas import (
     ShortageListResponse,
     ShortageRiskLevel,
 )
-from app.db.models import Consumption, Facility, Medicine
+from app.db.models import Batch, Consumption, Facility, Medicine
 from app.modules.auth.rbac import AuthContext
-from app.modules.inventory.service import aggregate_usable_stock_by_pair
+from app.modules.inventory.service import active_reservations_subquery, sql_bucket_expressions
 
 WATCH_MARGIN_DAYS = 5
 
@@ -156,9 +156,11 @@ def list_shortages(
     facility_id: UUID | None = None,
     medicine_id: UUID | None = None,
     risk_level: ShortageRiskLevel | None = None,
+    page: int = 1,
+    page_size: int = 50,
     as_of_date: date | None = None,
 ) -> ShortageListResponse:
-    """Compute shortage assessments across scoped facilities without N+1 queries or ORM bloat."""
+    """Compute shortage assessments with SQL-level filtering, urgency sorting, and pagination."""
     target_facility_ids: list[UUID] | None
     if facility_id is not None:
         ctx.require_facility_access(facility_id)
@@ -168,97 +170,170 @@ def list_shortages(
     else:
         target_facility_ids = ctx.get_scoped_facility_ids(db)
         if not target_facility_ids:
-            return ShortageListResponse(items=[], total=0)
+            return ShortageListResponse(items=[], total=0, page=page, page_size=page_size)
 
-    # 1. Load only required columns for target facilities and medicines (no full ORM hydration)
-    fac_stmt = select(
-        Facility.id,
-        Facility.name,
-        Facility.type,
-        Facility.lead_time_days,
-        Facility.safety_buffer_days,
+    today = as_of_date or date.today()
+    active_res_sq = active_reservations_subquery()
+    _, _, _, _, usable_expr = sql_bucket_expressions(active_res_sq, today)
+
+    # 1. CTE: usable stock aggregated per (facility_id, medicine_id) in SQL
+    usable_stmt = (
+        select(
+            Batch.facility_id.label("facility_id"),
+            Batch.medicine_id.label("medicine_id"),
+            func.coalesce(func.sum(usable_expr), 0).label("usable_stock"),
+        )
+        .select_from(Batch)
+        .outerjoin(active_res_sq, active_res_sq.c.batch_id == Batch.id)
+        .group_by(Batch.facility_id, Batch.medicine_id)
     )
     if target_facility_ids is not None:
-        fac_stmt = fac_stmt.where(Facility.id.in_(target_facility_ids))
-    facilities_map: dict[UUID, tuple[str, str, int, int]] = {
-        row[0]: (row[1], row[2], int(row[3]), int(row[4])) for row in db.execute(fac_stmt).all()
-    }
-    if not facilities_map:
-        return ShortageListResponse(items=[], total=0)
-
-    med_stmt = select(Medicine.id, Medicine.canonical_name, Medicine.unit)
+        usable_stmt = usable_stmt.where(Batch.facility_id.in_(target_facility_ids))
     if medicine_id is not None:
-        med_stmt = med_stmt.where(Medicine.id == medicine_id)
-    medicines_map: dict[UUID, tuple[str, str]] = {
-        row[0]: (row[1], row[2]) for row in db.execute(med_stmt).all()
-    }
+        usable_stmt = usable_stmt.where(Batch.medicine_id == medicine_id)
+    usable_cte = usable_stmt.cte("usable_by_pair")
 
-    # 2. Aggregate usable stock per (facility_id, medicine_id) directly in PostgreSQL
-    pair_stock_map = aggregate_usable_stock_by_pair(
-        db,
-        facility_ids=target_facility_ids,
-        medicine_id=medicine_id,
-        as_of_date=as_of_date,
-    )
-    usable_by_pair: dict[tuple[UUID, UUID], int] = {
-        pair: vals[0] for pair, vals in pair_stock_map.items()
-    }
-    pairs: set[tuple[UUID, UUID]] = set(usable_by_pair.keys())
-
-    # 3. Load aggregated consumption history in one query
+    # 2. CTE: consumption history aggregated per (facility_id, medicine_id) in SQL
     cons_stmt = select(
-        Consumption.facility_id,
-        Consumption.medicine_id,
-        func.coalesce(func.sum(Consumption.quantity_used), 0),
-        func.coalesce(func.sum(Consumption.period_days), 0),
-        func.count(Consumption.id),
+        Consumption.facility_id.label("facility_id"),
+        Consumption.medicine_id.label("medicine_id"),
+        func.coalesce(func.sum(Consumption.quantity_used), 0).label("total_consumed"),
+        func.coalesce(func.sum(Consumption.period_days), 0).label("total_days"),
+        func.count(Consumption.id).label("record_count"),
     ).group_by(Consumption.facility_id, Consumption.medicine_id)
     if target_facility_ids is not None:
         cons_stmt = cons_stmt.where(Consumption.facility_id.in_(target_facility_ids))
     if medicine_id is not None:
         cons_stmt = cons_stmt.where(Consumption.medicine_id == medicine_id)
+    cons_cte = cons_stmt.cte("cons_by_pair")
 
-    consumption_map: dict[tuple[UUID, UUID], tuple[int, int, int]] = {}
-    for row in db.execute(cons_stmt).all():
-        pair = (row[0], row[1])
-        pairs.add(pair)
-        consumption_map[pair] = (int(row[2]), int(row[3]), int(row[4]))
+    # 3. CTE: union of all observed (facility_id, medicine_id) pairs
+    pairs_cte = union(
+        select(usable_cte.c.facility_id, usable_cte.c.medicine_id),
+        select(cons_cte.c.facility_id, cons_cte.c.medicine_id),
+    ).cte("observed_pairs")
 
-    assessments: list[ShortageAssessment] = []
-    for f_id, m_id in pairs:
-        fac_info = facilities_map.get(f_id)
-        med_info = medicines_map.get(m_id)
-        if fac_info is None or med_info is None:
-            continue
+    usable_col = func.coalesce(usable_cte.c.usable_stock, 0)
+    consumed_col = func.coalesce(cons_cte.c.total_consumed, 0)
+    days_col = func.coalesce(cons_cte.c.total_days, 0)
+    rec_count_col = func.coalesce(cons_cte.c.record_count, 0)
 
-        fac_name, fac_type, lead_days, safety_days = fac_info
-        med_name, med_unit = med_info
-        total_consumed, total_days, record_count = consumption_map.get((f_id, m_id), (0, 0, 0))
-        assessment = compute_shortage_assessment(
-            facility_id=f_id,
-            facility_name=fac_name,
-            facility_type=FacilityType(fac_type),
-            lead_time_days=lead_days,
-            safety_buffer_days=safety_days,
-            medicine_id=m_id,
-            medicine_name=med_name,
-            medicine_unit=med_unit,
-            usable_stock=usable_by_pair.get((f_id, m_id), 0),
-            total_consumed=total_consumed,
-            total_observed_days=total_days,
-            has_consumption_history=record_count > 0,
-        )
-        if risk_level is not None and assessment.risk_level != risk_level:
-            continue
-        assessments.append(assessment)
-
-    assessments.sort(
-        key=lambda a: (
-            RISK_SORT_ORDER[a.risk_level],
-            a.days_of_cover if a.days_of_cover is not None else float("inf"),
-            a.facility_name,
-            a.medicine_name,
-        )
+    has_positive_adc = and_(rec_count_col > 0, days_col > 0, consumed_col > 0)
+    raw_doc = cast(usable_col, Float) / (cast(consumed_col, Float) / cast(days_col, Float))
+    rounded_doc = case(
+        (has_positive_adc, func.round(cast(raw_doc, Numeric), 2)),
+        else_=literal(None),
     )
 
-    return ShortageListResponse(items=assessments, total=len(assessments))
+    target_days_expr = Facility.lead_time_days + Facility.safety_buffer_days
+    risk_level_expr = case(
+        (~has_positive_adc, literal(ShortageRiskLevel.UNKNOWN.value)),
+        (
+            (usable_col == 0) | (rounded_doc < Facility.lead_time_days),
+            literal(ShortageRiskLevel.CRITICAL.value),
+        ),
+        (rounded_doc < target_days_expr, literal(ShortageRiskLevel.HIGH.value)),
+        (
+            rounded_doc < (target_days_expr + WATCH_MARGIN_DAYS),
+            literal(ShortageRiskLevel.WATCH.value),
+        ),
+        else_=literal(ShortageRiskLevel.HEALTHY.value),
+    )
+    risk_rank_expr = case(
+        (risk_level_expr == ShortageRiskLevel.CRITICAL.value, 0),
+        (risk_level_expr == ShortageRiskLevel.HIGH.value, 1),
+        (risk_level_expr == ShortageRiskLevel.WATCH.value, 2),
+        (risk_level_expr == ShortageRiskLevel.UNKNOWN.value, 3),
+        else_=4,
+    )
+
+    scored_cte = (
+        select(
+            Facility.id.label("facility_id"),
+            Facility.name.label("facility_name"),
+            Facility.type.label("facility_type"),
+            Facility.lead_time_days.label("lead_time_days"),
+            Facility.safety_buffer_days.label("safety_buffer_days"),
+            Medicine.id.label("medicine_id"),
+            Medicine.canonical_name.label("medicine_name"),
+            Medicine.unit.label("medicine_unit"),
+            usable_col.label("usable_stock"),
+            consumed_col.label("total_consumed"),
+            days_col.label("total_days"),
+            rec_count_col.label("record_count"),
+            rounded_doc.label("days_of_cover"),
+            risk_level_expr.label("risk_level"),
+            risk_rank_expr.label("risk_rank"),
+        )
+        .select_from(pairs_cte)
+        .join(Facility, Facility.id == pairs_cte.c.facility_id)
+        .join(Medicine, Medicine.id == pairs_cte.c.medicine_id)
+        .outerjoin(
+            usable_cte,
+            and_(
+                usable_cte.c.facility_id == pairs_cte.c.facility_id,
+                usable_cte.c.medicine_id == pairs_cte.c.medicine_id,
+            ),
+        )
+        .outerjoin(
+            cons_cte,
+            and_(
+                cons_cte.c.facility_id == pairs_cte.c.facility_id,
+                cons_cte.c.medicine_id == pairs_cte.c.medicine_id,
+            ),
+        )
+    ).cte("scored_shortages")
+
+    base_q = select(scored_cte)
+    if risk_level is not None:
+        base_q = base_q.where(scored_cte.c.risk_level == risk_level.value)
+
+    page_q = (
+        select(scored_cte, func.count().over().label("_total_count"))
+        .select_from(scored_cte)
+    )
+    if risk_level is not None:
+        page_q = page_q.where(scored_cte.c.risk_level == risk_level.value)
+
+    page_rows = db.execute(
+        page_q.order_by(
+            scored_cte.c.risk_rank.asc(),
+            scored_cte.c.days_of_cover.asc().nulls_last(),
+            scored_cte.c.facility_name.asc(),
+            scored_cte.c.medicine_name.asc(),
+            scored_cte.c.facility_id.asc(),
+            scored_cte.c.medicine_id.asc(),
+        )
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    if page_rows:
+        total = int(page_rows[0]._total_count)
+    elif page == 1:
+        total = 0
+    else:
+        total = int(db.scalar(select(func.count()).select_from(base_q.subquery())) or 0)
+
+    if total == 0:
+        return ShortageListResponse(items=[], total=0, page=page, page_size=page_size)
+
+    assessments = [
+        compute_shortage_assessment(
+            facility_id=row.facility_id,
+            facility_name=row.facility_name,
+            facility_type=FacilityType(row.facility_type),
+            lead_time_days=int(row.lead_time_days),
+            safety_buffer_days=int(row.safety_buffer_days),
+            medicine_id=row.medicine_id,
+            medicine_name=row.medicine_name,
+            medicine_unit=row.medicine_unit,
+            usable_stock=int(row.usable_stock),
+            total_consumed=int(row.total_consumed),
+            total_observed_days=int(row.total_days),
+            has_consumption_history=int(row.record_count) > 0,
+        )
+        for row in page_rows
+    ]
+
+    return ShortageListResponse(items=assessments, total=total, page=page, page_size=page_size)

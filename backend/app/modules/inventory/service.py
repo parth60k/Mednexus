@@ -238,6 +238,9 @@ def _sql_bucket_expressions(
     return expired_expr, quarantined_expr, reserved_expr, unverified_expr, usable_expr
 
 
+sql_bucket_expressions = _sql_bucket_expressions
+
+
 def aggregate_usable_stock_by_pair(
     db: Session,
     *,

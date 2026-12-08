@@ -266,6 +266,8 @@ export interface ShortageAssessment {
 export interface ShortageListResponse {
   items: ShortageAssessment[];
   total: number;
+  page?: number;
+  page_size?: number;
 }
 
 // ---------------------------------------------------------------------------

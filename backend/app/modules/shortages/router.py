@@ -20,6 +20,8 @@ def get_shortages(
     facility_id: UUID | None = Query(default=None),
     medicine_id: UUID | None = Query(default=None),
     risk_level: ShortageRiskLevel | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
     ctx: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ShortageListResponse:
@@ -29,4 +31,6 @@ def get_shortages(
         facility_id=facility_id,
         medicine_id=medicine_id,
         risk_level=risk_level,
+        page=page,
+        page_size=page_size,
     )

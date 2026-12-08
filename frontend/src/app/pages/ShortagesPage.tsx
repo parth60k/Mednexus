@@ -15,6 +15,9 @@ export function ShortagesPage({ token }: { token: string }) {
   const [facilities, setFacilities] = useState<FacilitySummary[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [shortages, setShortages] = useState<ShortageAssessment[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
 
   const [facilityId, setFacilityId] = useState("");
   const [medicineId, setMedicineId] = useState("");
@@ -47,14 +50,17 @@ export function ShortagesPage({ token }: { token: string }) {
         facility_id: facilityId || undefined,
         medicine_id: medicineId || undefined,
         risk_level: riskLevel,
+        page,
+        page_size: pageSize,
       });
       setShortages(res.items);
+      setTotal(res.total);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to load shortage assessments.");
     } finally {
       setLoading(false);
     }
-  }, [token, facilityId, medicineId, riskLevel]);
+  }, [token, facilityId, medicineId, riskLevel, page]);
 
   useEffect(() => {
     void loadShortages();
@@ -68,7 +74,10 @@ export function ShortagesPage({ token }: { token: string }) {
           <select
             id="short-facility"
             value={facilityId}
-            onChange={(e) => setFacilityId(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setFacilityId(e.target.value);
+            }}
           >
             <option value="">All authorised facilities</option>
             {facilities.map((f) => (
@@ -84,7 +93,10 @@ export function ShortagesPage({ token }: { token: string }) {
           <select
             id="short-medicine"
             value={medicineId}
-            onChange={(e) => setMedicineId(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setMedicineId(e.target.value);
+            }}
           >
             <option value="">All medicines</option>
             {medicines.map((m) => (
@@ -100,7 +112,10 @@ export function ShortagesPage({ token }: { token: string }) {
           <select
             id="short-risk"
             value={riskLevel}
-            onChange={(e) => setRiskLevel(e.target.value as ShortageRiskLevel | "")}
+            onChange={(e) => {
+              setPage(1);
+              setRiskLevel(e.target.value as ShortageRiskLevel | "");
+            }}
           >
             <option value="">All risk levels</option>
             <option value="critical">Critical</option>
@@ -126,7 +141,10 @@ export function ShortagesPage({ token }: { token: string }) {
 
       <section className="panel-card" aria-label="Shortage assessment table">
         <div className="panel-header">
-          <h2 className="panel-title">Shortage Assessments ({shortages.length})</h2>
+          <h2 className="panel-title">
+            Shortage Assessments ({shortages.length}
+            {total > shortages.length ? ` of ${total}` : ""})
+          </h2>
           <span className="facility-meta">Sorted by deterministic urgency</span>
         </div>
 
@@ -195,6 +213,33 @@ export function ShortagesPage({ token }: { token: string }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {!loading && total > pageSize && (
+          <div
+            className="filter-bar"
+            style={{ justifyContent: "space-between", padding: "0.75rem 1rem", margin: 0 }}
+            aria-label="Shortages pagination"
+          >
+            <button
+              type="button"
+              className="btn"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </button>
+            <span className="facility-meta" aria-live="polite">
+              Page {page} of {Math.max(1, Math.ceil(total / pageSize))}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              disabled={page >= Math.ceil(total / pageSize)}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+            </button>
           </div>
         )}
       </section>

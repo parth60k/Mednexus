@@ -212,12 +212,16 @@ export const apiClient = {
       facility_id?: string;
       medicine_id?: string;
       risk_level?: ShortageRiskLevel | "";
+      page?: number;
+      page_size?: number;
     } = {},
   ): Promise<ShortageListResponse> {
     const qs = new URLSearchParams();
     if (filters.facility_id) qs.set("facility_id", filters.facility_id);
     if (filters.medicine_id) qs.set("medicine_id", filters.medicine_id);
     if (filters.risk_level) qs.set("risk_level", filters.risk_level);
+    if (filters.page) qs.set("page", String(filters.page));
+    if (filters.page_size) qs.set("page_size", String(filters.page_size));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<ShortageListResponse>(
       `${API_ROUTES.shortages}${suffix}`,
