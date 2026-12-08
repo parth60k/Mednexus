@@ -189,14 +189,22 @@ All numbers below were measured directly on PostgreSQL 16.16 using `backend/scri
 
 ---
 
-## 7. Known Bottlenecks & Scaling Limits
+## 7. Follow-Up Optimization: Single-Query SQL Pagination for `GET /api/shortages`
 
-1. **Unpaginated Network-Wide `GET /api/shortages` (`2.05 s`, `44 MB` at 20,000 facility-medicine pairs):**
-   - SQL aggregation eliminated the 100k-batch crash and cut latency/memory by 2.7× at 10k batches, but the locked v1 contract (`ShortageListResponse`) returns all matching pairs in one response (`items` + `total`, without `page`/`page_size`). Instantiating and JSON-serializing 20,000 Pydantic `ShortageAssessment` models accounts for the bulk of the 2.05 s latency and 44 MB peak RAM at 1,000 facilities × 20 medicines.
-   - **Recommended v2 evolution:** Add optional `page`/`page_size` pagination (or default `risk_level=critical,high` filtering) to `GET /api/shortages` once network cardinality exceeds ~5,000 active pairs.
-2. **Unfiltered Network-Wide `aggregate_buckets` Scan at 100,000 Batches (`199 ms`):**
-   - Page retrieval itself now takes **0.089 ms** (`Index Only Scan`), while computing exact full-dataset `aggregate_buckets` across all 100,000 batches in real time takes ~190 ms. This is well within interactive latency for a single PostgreSQL node up to ~250k batches; beyond 1M+ batches, an incrementally maintained summary table or materialized view refreshed transactionally would be warranted.
-3. **Deep `OFFSET` Pagination (`page=1000`):**
-   - `OFFSET/LIMIT` is fast for typical UI pages (pages 1–20), but very deep offsets scan and discard skipped index entries. Keyset pagination (`(expiry_date, batch_no, id) > (...)`) is straightforward to add in v2 using the exact composite indexes introduced in migration `0004_perf_indexes`.
-4. **Python-Side Matching Over Large Donor Pools (`679 ms` at 5,008 batches for one medicine):**
-   - With Core projections, SQL execution takes <5 ms total; the remaining ~670 ms is pure Python Pydantic object construction and Haversine/bucket evaluation across ~1,000 donor facilities. Adding a SQL bounding-box pre-filter when `max_distance_km` is supplied can prune distant donors before Python scoring if networks exceed 1,000 facilities.
+Following the Phase 9 review, `GET /api/shortages` was upgraded (`c42693e`) from unpaginated pair hydration to a single PostgreSQL CTE + `COUNT(*) OVER()` query that filters (`facility_id`, `medicine_id`, `risk_level`), sorts deterministically by urgency (`risk_rank ASC, days_of_cover ASC NULLS LAST, facility_name, medicine_name, facility_id, medicine_id`), and paginates (`page`, `page_size`) in SQL before constructing `ShortageAssessment` models:
+
+| Scale Tier | Baseline (`dacd42d` BEFORE) | Phase 9 Unpaginated | Phase 2 Single-Query SQL Paginated |
+|---|---:|---:|---:|
+| `1k_fac_10k_batches` (`9,983` pairs) | 2,861.20 ms · 6 queries · 44,352 KB | 1,049.19 ms · 4 queries · 22,897 KB | **236.05 ms** · **1 query** · **417.5 KB** (**12.1× faster**, -99.1% RAM) |
+| `1k_fac_100k_batches` (`20,000` pairs) | **CRASHED** (`>65535 params`) | 2,051.04 ms · 4 queries · 44,016 KB | **395.38 ms** · **1 query** · **429.0 KB** (**5.2× faster**, -99.0% RAM) |
+
+---
+
+## 8. Remaining Bottlenecks & Scaling Limits
+
+1. **Unfiltered Network-Wide `aggregate_buckets` Scan at 100,000 Batches (`~200 ms`):**
+   - Page retrieval itself takes **0.089 ms** (`Index Only Scan`), while computing exact full-dataset `aggregate_buckets` across all 100,000 batches in real time takes ~190–240 ms. Beyond 1M+ batches, an incrementally maintained summary table refreshed transactionally would be warranted.
+2. **Deep `OFFSET` Pagination (`page=1000`):**
+   - `OFFSET/LIMIT` is fast for typical UI pages (pages 1–20), but very deep offsets scan and discard skipped index entries. Keyset pagination (`(expiry_date, batch_no, id) > (...)`) can be layered onto the migration `0004_perf_indexes` composite indexes in v2.
+3. **Python-Side Matching Over Large Donor Pools (`~680–715 ms` at 5,008 batches for one medicine):**
+   - SQL execution takes <5 ms total; the remaining time is Python Pydantic object construction and Haversine/bucket evaluation across ~1,000 donor facilities. Adding a SQL bounding-box pre-filter when `max_distance_km` is supplied can prune distant donors before Python scoring if networks exceed 1,000 facilities.

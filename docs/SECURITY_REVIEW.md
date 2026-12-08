@@ -49,6 +49,13 @@
 ## 3. Security Controls & HTTP Hardening
 
 - **CORS:** Explicit allowlist via `CORS_ORIGINS`; production startup rejects `*` or empty origins.
+- **HttpOnly Cookie Sessions & Refresh Rotation (`backend/app/modules/auth/sessions.py`, migration `0006_refresh_tokens_auth`):**
+  - `POST /api/auth/login` sets `mednexus_access` (`HttpOnly`, `SameSite=Lax`, `Secure` in production, `path=/api`), `mednexus_refresh` (`HttpOnly`, `SameSite=Lax`, `Secure` in production, `path=/api/auth`), and `mednexus_csrf` (readable double-submit token).
+  - The React SPA no longer stores any JWT in `sessionStorage` or `localStorage`; all browser API requests use `credentials: "include"` and attach `X-CSRF-Token` on mutating requests.
+  - `POST /api/auth/refresh` locks the `refresh_tokens` row with `SELECT ... FOR UPDATE`, rotates to a new token in the same `family_id`, and revokes the entire token family immediately (`401 REFRESH_TOKEN_REUSE_DETECTED`) if an already-revoked token is replayed.
+  - `POST /api/auth/logout` revokes the refresh token family server-side in PostgreSQL and clears all session cookies.
+  - Backward-compatible `Authorization: Bearer` header support is preserved for non-browser API clients.
+- **CSRF Middleware (`backend/app/main.py`):** Cookie-authenticated state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE` under `/api/*`, excluding `/api/auth/login`) require constant-time `hmac.compare_digest` equality between `mednexus_csrf` cookie and `X-CSRF-Token` header (`403 CSRF_VALIDATION_FAILED` on mismatch).
 - **Security Headers (`backend/app/main.py` & `frontend/nginx.conf`):** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()` (Nginx), sanitized `X-Request-ID` (`^[A-Za-z0-9._-]{1,64}$`, else regenerated UUID), and `Cache-Control: no-store` on `/api/auth/*`.
 - **Facility Existence Oracle Prevention:** `get_facility_detail()` and `find_supply_sources()` enforce `ctx.require_facility_access(...)` *before* database existence checks so scoped users receive `403` rather than `404` for unknown facility UUIDs.
 - **Dependency Security:** Frontend dependencies upgraded (`react-router-dom@7`, `vite@8`, `vitest@5`); `npm audit` reports **0 vulnerabilities** across both production and development dependencies.
@@ -67,13 +74,13 @@ All security controls are verified against live PostgreSQL 16 in `backend/tests/
 - Mandatory `401` enforcement across all 19 protected endpoints.
 - Cross-facility `403` isolation, coordinator write denial, self-approval denial, and non-escalation of `is_network_wide=True` on non-network roles.
 - Mass-assignment `422` rejection, SQL injection parameterization checks, security header & `X-Request-ID` sanitization assertions, facility-existence oracle `403` checks, and production `Settings` validation failures (9/9 tests passing in `tests/test_phase8_security.py`).
+- HttpOnly cookie attributes (`Secure` in production), double-submit CSRF rejection (`403`), refresh token rotation, reuse detection revoking entire token family, refresh expiry, logout server-side revocation, and multi-threaded concurrent refresh race (4/4 tests passing in `tests/test_final_p1_cookie_auth.py`).
 
 ---
 
 ## 5. Remaining Limitations & Production Recommendations
 
-1. **Client Token Storage:** The prototype stores bearer JWTs in browser `sessionStorage`. Production deployments should migrate to `HttpOnly; Secure; SameSite=Lax` cookies with CSRF tokens to eliminate XSS token theft risk.
-2. **Token Revocation / Refresh Tokens:** JWTs cannot be individually revoked prior to expiry except by deactivating the user account; production should add short-lived access tokens (`15m`) + rotated refresh tokens with a `jti` denylist.
-3. **Reverse Proxy IP Extraction:** `_extract_client_ip()` uses `request.client.host` directly (preventing unauthenticated `X-Forwarded-For` spoofing); behind a trusted load balancer, configure Uvicorn `--proxy-headers --forwarded-allow-ips=<proxy-cidr>`.
-4. **MFA & Password Policy:** Prototype passwords are demo credentials; production should add password complexity checks, MFA for administrator/approver roles, and external IdP/OIDC integration.
-5. **TLS & CSP:** TLS termination, HSTS, and strict `Content-Security-Policy` headers should be enforced at the production ingress/Nginx edge.
+1. **Reverse Proxy IP Extraction:** `_extract_client_ip()` uses `request.client.host` directly (preventing unauthenticated `X-Forwarded-For` spoofing); behind a trusted load balancer, configure Uvicorn `--proxy-headers --forwarded-allow-ips=<proxy-cidr>`.
+2. **MFA & Password Policy:** Prototype passwords are demo credentials; production should add password complexity checks, MFA for administrator/approver roles, and external IdP/OIDC integration.
+3. **TLS & CSP:** TLS termination, HSTS, and strict `Content-Security-Policy` headers should be enforced at the production ingress/Nginx edge.
+4. **Access Token TTL:** Default `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` is `480` for local demo convenience; production deployments should set `15` minutes so short-lived access tokens pair tightly with rotating refresh tokens.
