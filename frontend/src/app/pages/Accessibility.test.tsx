@@ -202,7 +202,7 @@ describe("Phase F Automated axe-core Accessibility Suite (All 10 Major Screens)"
   it("3. OverviewPage has zero axe violations", async () => {
     const { container } = render(
       <MemoryRouter>
-        <OverviewPage token="tok" user={COORD_USER} />
+        <OverviewPage token="tok" />
       </MemoryRouter>,
     );
     await waitFor(() => expect(apiClient.getFacilities).toHaveBeenCalled());
@@ -242,7 +242,7 @@ describe("Phase F Automated axe-core Accessibility Suite (All 10 Major Screens)"
   it("7. SupplyMatchingPage has zero axe violations", async () => {
     const { container } = render(
       <MemoryRouter>
-        <SupplyMatchingPage token="tok" user={COORD_USER} />
+        <SupplyMatchingPage token="tok" />
       </MemoryRouter>,
     );
     await waitFor(() => expect(apiClient.getFacilities).toHaveBeenCalled());
