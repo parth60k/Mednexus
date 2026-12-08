@@ -235,15 +235,15 @@ export const apiClient = {
     filtersOrPageSize:
       | number
       | {
-          facility_id?: string;
-          medicine_id?: string;
-          status?: BatchStatus | "";
-          verified?: boolean;
-          expiring_within_days?: number;
-          search?: string;
-          page?: number;
-          page_size?: number;
-        } = 100,
+        facility_id?: string;
+        medicine_id?: string;
+        status?: BatchStatus | "";
+        verified?: boolean;
+        expiring_within_days?: number;
+        search?: string;
+        page?: number;
+        page_size?: number;
+      } = 100,
   ): Promise<InventoryListResponse> {
     const qs = new URLSearchParams();
     if (typeof filtersOrPageSize === "number") {
@@ -354,10 +354,10 @@ export const apiClient = {
       | TransferStatus
       | ""
       | {
-          status?: TransferStatus | "";
-          page?: number;
-          page_size?: number;
-        },
+        status?: TransferStatus | "";
+        page?: number;
+        page_size?: number;
+      },
   ): Promise<TransferListResponse> {
     const params = new URLSearchParams();
     if (typeof statusOrOptions === "string") {
