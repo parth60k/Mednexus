@@ -2,31 +2,52 @@
 /**
  * Validated Nginx configuration renderer for MEDNEXUS frontend deployments.
  *
- * Supports both:
+ * Reads `frontend/nginx.conf` as the single canonical source template and replaces
+ * ONLY the `connect-src 'self';` CSP directive when `VITE_API_BASE_URL` specifies a
+ * valid separate API origin:
  *   1. Same-origin deployments (VITE_API_BASE_URL unset or relative e.g. "/api")
- *      -> connect-src 'self'
+ *      -> preserves `connect-src 'self';`
  *   2. Separate-origin deployments (VITE_API_BASE_URL="https://api.example.org/api")
- *      -> connect-src 'self' https://api.example.org
+ *      -> replaces with `connect-src 'self' https://api.example.org;`
  *
- * Strictly rejects wildcards, non-HTTP(S) schemes, credentials, and header-injection characters.
+ * Strictly rejects wildcards, credentials, query/fragment/arbitrary paths,
+ * remote plaintext HTTP, literal "undefined"/"null" strings, and injection characters.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_TEMPLATE_PATH = path.resolve(SCRIPT_DIR, "../nginx.conf");
+
 const DANGEROUS_CHARS = /[\s;,'"`\\*<>\r\n]/;
+const ALLOWED_LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1"]);
+const ALLOWED_API_PATHS = new Set(["", "/", "/api", "/api/"]);
 
 /**
- * Validate an API base URL and extract a single safe CSP origin, or null for same-origin.
- * Throws an Error if the value is malformed, uses a wildcard, or uses an unsupported scheme.
+ * Validate an API base URL and extract a single normalized CSP origin, or null for same-origin.
+ * Fails closed (throws Error) on invalid, wildcard, credentialed, or malformed values.
  */
 export function resolveApiOriginForCsp(rawApiBaseUrl) {
   if (rawApiBaseUrl === undefined || rawApiBaseUrl === null) {
     return null;
   }
   const trimmed = String(rawApiBaseUrl).trim();
-  if (!trimmed || trimmed.startsWith("/")) {
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.toLowerCase() === "undefined" || trimmed.toLowerCase() === "null") {
+    throw new Error(
+      `Invalid VITE_API_BASE_URL for CSP: literal "${trimmed}" is not a valid API origin.`,
+    );
+  }
+  if (trimmed.startsWith("/")) {
+    if (DANGEROUS_CHARS.test(trimmed)) {
+      throw new Error(
+        `Invalid relative VITE_API_BASE_URL for CSP: disallowed characters ("${trimmed}").`,
+      );
+    }
     return null;
   }
   if (DANGEROUS_CHARS.test(trimmed)) {
@@ -47,71 +68,64 @@ export function resolveApiOriginForCsp(rawApiBaseUrl) {
       `Invalid VITE_API_BASE_URL for CSP: protocol must be http: or https: (got "${parsed.protocol}").`,
     );
   }
+  if (parsed.protocol === "http:" && !ALLOWED_LOCAL_HTTP_HOSTS.has(parsed.hostname)) {
+    throw new Error(
+      `Invalid VITE_API_BASE_URL for CSP: plaintext http: is only allowed for localhost/127.0.0.1 (got "${parsed.hostname}").`,
+    );
+  }
   if (parsed.username || parsed.password) {
     throw new Error("Invalid VITE_API_BASE_URL for CSP: embedded credentials are not allowed.");
   }
   if (!parsed.hostname || parsed.hostname.includes("*")) {
     throw new Error("Invalid VITE_API_BASE_URL for CSP: wildcard or empty hostname is not allowed.");
   }
+  if (parsed.search || parsed.hash) {
+    throw new Error(
+      "Invalid VITE_API_BASE_URL for CSP: query strings and fragments are not allowed.",
+    );
+  }
+  if (!ALLOWED_API_PATHS.has(parsed.pathname)) {
+    throw new Error(
+      `Invalid VITE_API_BASE_URL for CSP: unsupported path "${parsed.pathname}" (expected origin or /api).`,
+    );
+  }
 
   return parsed.origin;
 }
 
 /**
- * Build the strict Content-Security-Policy header value.
+ * Render the final Nginx configuration from the canonical `frontend/nginx.conf` template.
  */
-export function buildCspHeader(rawApiBaseUrl) {
+export function renderNginxConfig(rawApiBaseUrl, templatePath = DEFAULT_TEMPLATE_PATH) {
+  const template = fs.readFileSync(templatePath, "utf-8");
+
+  const cspHeaderMatches = template.match(/add_header\s+Content-Security-Policy\b/g) ?? [];
+  if (cspHeaderMatches.length !== 1) {
+    throw new Error(
+      `Nginx template must contain exactly one Content-Security-Policy header (found ${cspHeaderMatches.length}).`,
+    );
+  }
+
+  const connectSelfMatches = template.match(/connect-src 'self';/g) ?? [];
+  if (connectSelfMatches.length !== 1) {
+    throw new Error(
+      `Nginx template must contain exactly one "connect-src 'self';" directive (found ${connectSelfMatches.length}).`,
+    );
+  }
+
   const apiOrigin = resolveApiOriginForCsp(rawApiBaseUrl);
-  const connectSrc = apiOrigin ? `'self' ${apiOrigin}` : "'self'";
-  return [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: https://*.tile.openstreetmap.org",
-    "font-src 'self' data:",
-    `connect-src ${connectSrc}`,
-    "object-src 'none'",
-    "frame-ancestors 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-  ].join("; ");
-}
+  if (!apiOrigin) {
+    return template;
+  }
 
-/**
- * Render the complete production Nginx server configuration.
- */
-export function renderNginxConfig(rawApiBaseUrl) {
-  const csp = buildCspHeader(rawApiBaseUrl);
-  return `server {
-    listen 80;
-    server_name _;
-
-    root /usr/share/nginx/html;
-    index index.html;
-
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header X-Frame-Options "DENY" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-    add_header Content-Security-Policy "${csp}" always;
-
-    # SPA fallback so React Router paths (/login, /app/overview, etc.) work on reload
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-
-    location /assets/ {
-        expires 7d;
-        add_header Cache-Control "public, immutable";
-    }
-}
-`;
+  return template.replace("connect-src 'self';", `connect-src 'self' ${apiOrigin};`);
 }
 
 function main() {
   const args = process.argv.slice(2);
   let apiBaseUrl = process.env.VITE_API_BASE_URL ?? "/api";
   let outPath = null;
+  let templatePath = DEFAULT_TEMPLATE_PATH;
 
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--api-base-url" && i + 1 < args.length) {
@@ -120,10 +134,13 @@ function main() {
     } else if (args[i] === "--out" && i + 1 < args.length) {
       outPath = args[i + 1];
       i += 1;
+    } else if (args[i] === "--template" && i + 1 < args.length) {
+      templatePath = path.resolve(args[i + 1]);
+      i += 1;
     }
   }
 
-  const rendered = renderNginxConfig(apiBaseUrl);
+  const rendered = renderNginxConfig(apiBaseUrl, templatePath);
   if (outPath) {
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(outPath, rendered, "utf-8");
