@@ -122,7 +122,7 @@ All seeded accounts use password `DemoPass123!`:
 
 ### Product UI & Routes (Phase 6)
 - **Public Editorial Landing Page (`/`):** Isolated warm-editorial visual system (`frontend/src/styles/public.css` scoped under `.public-site`) featuring documentary healthcare logistics photography, problem framing, 4-step workflow, platform capabilities, and human-oversight guarantee.
-- **Enterprise Application (`/app/*`, protected):** Clean, information-dense enterprise UI (`frontend/src/styles/app.css`) with `BrowserRouter` routes, `sessionStorage` JWT persistence, session-expiry handling, and 8 screens:
+- **Enterprise Application (`/app/*`, protected):** Clean, information-dense enterprise UI (`frontend/src/styles/app.css`) with `BrowserRouter` routes, `HttpOnly` cookie session authentication, double-submit CSRF protection (`X-CSRF-Token`), automatic single-flight token refresh on expiry, and 8 screens:
   - `/app/overview` — Live KPIs (facilities, active shortages, pending/in-flight transfers), medicines requiring attention, network status, and recent audit events.
   - `/app/map` — Synchronised Pune Leaflet map + accessible facility directory + live `FacilityDrawer`.
   - `/app/inventory` — Reconciled batch table, mutually exclusive stock buckets, pharmacist/admin batch verification with discrepancy logging, and movement history.
@@ -133,21 +133,29 @@ All seeded accounts use password `DemoPass123!`:
   - `/app/audit` — Filterable immutable historical audit log.
 - **Demo Mode Guard:** Quick-fill demo credentials on `/login` only render when `VITE_APP_MODE=simulated` (default for local prototype) and include an explicit demo-mode warning.
 
-### Deployment & Production Hardening (Phase 7)
-- **Container Images:**
+### Deployment, Authentication & Production CSP Hardening
+- **Authentication Architecture (`1.1.0-cookie-auth`):**
+  - Access and refresh tokens are delivered exclusively through `HttpOnly` cookies (`mednexus_access` on `path=/api`, `mednexus_refresh` on `path=/api/auth`) with `SameSite=Lax` (configurable via `COOKIE_SAMESITE`) and `Secure=True` automatically when `APP_ENV=production`.
+  - JavaScript cannot read `HttpOnly` authentication cookies; the frontend **never** stores access or refresh JWTs in `localStorage` or `sessionStorage`, and `POST /api/auth/login` / `POST /api/auth/refresh` do not return `access_token` in JSON.
+  - Browser requests include `credentials: "include"`. State-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) attach the `X-CSRF-Token` header matching the `mednexus_csrf` cookie (verified server-side with `hmac.compare_digest`).
+  - `POST /api/auth/refresh` rotates refresh tokens transactionally (`SELECT ... FOR UPDATE` on `refresh_tokens`) and revokes the entire token family immediately (`401 REFRESH_TOKEN_REUSE_DETECTED`) if a rotated token is replayed. `POST /api/auth/logout` revokes the refresh-token family server-side and clears all session cookies.
+- **Container Images & Dynamic Production CSP:**
   - [backend/Dockerfile](backend/Dockerfile) — runs `alembic upgrade head` automatically before starting Uvicorn on `$PORT` (default `8000`).
-  - [frontend/Dockerfile](frontend/Dockerfile) + [frontend/nginx.conf](frontend/nginx.conf) — multi-stage static Vite production build (`VITE_APP_MODE=production` by default so demo quick-login is disabled) served via Nginx with SPA route fallback.
+  - [frontend/Dockerfile](frontend/Dockerfile) + [frontend/scripts/render-nginx-conf.mjs](frontend/scripts/render-nginx-conf.mjs) — multi-stage static Vite production build (`VITE_APP_MODE=production` by default so demo quick-login is disabled) served via Nginx with SPA route fallback and a validated `Content-Security-Policy` generated at build time from `VITE_API_BASE_URL`:
+    - **Same-origin deployment** (default `VITE_API_BASE_URL=/api` behind a reverse proxy serving frontend and `/api` on one origin): renders `connect-src 'self'`. Recommended for production because `SameSite=Lax` cookies work seamlessly without cross-site cookie configuration.
+    - **Separate-origin deployment** (e.g., `VITE_API_BASE_URL=https://api.example.org/api`): `render-nginx-conf.mjs` validates the URL (rejecting wildcards, credentials, non-HTTP(S) schemes, and header-injection characters) and renders `connect-src 'self' https://api.example.org`. Because Vite embeds `VITE_API_BASE_URL` into the static JS bundle and Nginx CSP at build time, **the frontend image must be rebuilt whenever `VITE_API_BASE_URL` changes**.
+    - **Required Backend CORS & Cookie Settings for Separate Origins:** Set backend `CORS_ORIGINS=https://app.example.org` (explicit frontend origin, never `*`). If frontend and backend are on different registrable domains (cross-site), also set `COOKIE_SAMESITE=none` (requires HTTPS with `APP_ENV=production` so `Secure` is enabled).
 - **Required Production Environment Variables:**
-  - Backend: `APP_ENV=production`, `DATABASE_URL` (non-default password), `JWT_SECRET_KEY` (≥ 32 chars, non-placeholder), `CORS_ORIGINS` (explicit deployed frontend origin, never `*`), `LLM_PROVIDER=none` (default zero-LLM mode). Startup fails fast if any production security guard is violated.
-  - Frontend build args: `VITE_API_BASE_URL=https://<your-api-host>/api`, `VITE_APP_MODE=production`.
-- **Auth Storage Note:** Prototype stores bearer JWTs in `sessionStorage` with automatic `401` expiry redirect; production deployments should migrate to `HttpOnly; Secure; SameSite=Lax` cookies with CSRF protection.
+  - Backend: `APP_ENV=production`, `DATABASE_URL` (non-default password), `JWT_SECRET_KEY` (≥ 32 chars, non-placeholder), `CORS_ORIGINS` (explicit deployed frontend origin, never `*`), `JWT_ACCESS_TOKEN_EXPIRE_MINUTES=15` (recommended for production), `LLM_PROVIDER=none` (default zero-LLM mode). Startup fails fast if any production security guard is violated.
+  - Frontend build args: `VITE_API_BASE_URL` (`/api` for same-origin or `https://<your-api-host>/api` for separate-origin), `VITE_APP_MODE=production`.
 - **Demo Reset (Local/Simulated DB Only):** `python -m app.seed --reset` clears and re-seeds the deterministic Pune dataset and is explicitly blocked when `APP_ENV=production`.
 - **Demo Script:** See [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) for the full 90–120 second presenter walkthrough and judge Q&A.
 
 ### Known Limitations
 - All facility, medicine, batch, consumption, and Pune coordinate records are synthetic prototype data.
-- Full dispatch only (partial receipt is supported and reconciled with explicit discrepancy logging); transfer cancellation is not part of `v1.0.0-locked` (rejection is supported on `requested` transfers).
+- Full dispatch only (partial receipt is supported and reconciled with explicit discrepancy logging); transfer cancellation is not part of `1.1.0-cookie-auth` (rejection is supported on `requested` transfers).
 - Distances are deterministic straight-line Haversine kilometres with a conservative 14-day expiry margin; live road routing and external hospital ERP/EHR integrations are out of scope.
+- Manual human screen-reader verification (NVDA, VoiceOver, TalkBack) remains outstanding (automated `axe-core` and Playwright keyboard checks pass; see [docs/FINAL_ACCESSIBILITY_REPORT.md](docs/FINAL_ACCESSIBILITY_REPORT.md)).
 
 ### 1. Environment
 ```bash
