@@ -1,9 +1,10 @@
 openapi: 3.1.0
 info:
   title: MEDNEXUS Supply Coordination API
-  version: 1.0.0-locked
+  version: 1.1.0-cookie-auth
   description: >
-    Locked Phase 0 API contract for MEDNEXUS v2.
+    MEDNEXUS v2 API contract (upgraded from 1.0.0-locked to 1.1.0-cookie-auth to remove
+    access_token from JSON login/refresh responses in favor of HttpOnly cookie transport).
     Core workflow: Verified inventory -> deterministic intelligence -> human-authorised action.
     All prototype facility, medicine, batch, consumption and coordinate records are simulated data.
 servers:
@@ -927,13 +928,14 @@ components:
 
     LoginResponse:
       type: object
-      required: [access_token, token_type, user]
+      required: [authenticated, token_type, user]
       properties:
-        access_token:
-          type: string
+        authenticated:
+          type: boolean
+          const: true
         token_type:
           type: string
-          const: bearer
+          const: cookie
         user:
           $ref: "#/components/schemas/UserProfile"
 

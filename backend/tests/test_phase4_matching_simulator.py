@@ -20,6 +20,7 @@ from app.modules.matching.service import (
     evaluate_supply_sources_from_snapshot,
 )
 from app.seed import DEMO_PASSWORD, det_uuid, seed_database
+from tests.auth_helpers import login_access_cookie
 
 
 @pytest.fixture(autouse=True)
@@ -34,9 +35,7 @@ def client() -> TestClient:
 
 
 def _login(client: TestClient, email: str, password: str = DEMO_PASSWORD) -> str:
-    resp = client.post("/api/auth/login", json={"email": email, "password": password})
-    assert resp.status_code == 200, resp.text
-    return str(resp.json()["access_token"])
+    return login_access_cookie(client, email, password)
 
 
 def _snapshot_database_state() -> dict[str, list[tuple[object, ...]]]:

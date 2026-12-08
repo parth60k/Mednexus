@@ -13,10 +13,10 @@ MEDNEXUS is a healthcare supply coordination prototype for a simulated network o
 ```text
 .
 ├── contracts/
-│   └── openapi.yaml              # Locked Phase 0 OpenAPI 3.1 contract (v1.0.0-locked)
+│   └── openapi.yaml              # OpenAPI 3.1 contract (v1.1.0-cookie-auth)
 ├── backend/
-│   ├── pyproject.toml            # FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, Ruff, Mypy, Pytest
-│   ├── alembic/                  # PostgreSQL migrations (Phase 1)
+│   ├── pyproject.toml            # FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, Ruff, Mypy, Pytest, Hypothesis
+│   ├── alembic/                  # PostgreSQL migrations (0001 through 0006_refresh_tokens_auth)
 │   ├── app/
 │   │   ├── contracts/            # Locked Pydantic v2 schemas mirroring openapi.yaml
 │   │   └── modules/              # Modular monolith domain boundaries
@@ -47,12 +47,14 @@ MEDNEXUS is a healthcare supply coordination prototype for a simulated network o
 
 ---
 
-## Locked API Contracts (Phase 0)
+## API Contract (`1.1.0-cookie-auth`)
 
-All endpoints live under `/api` and are locked at `1.0.0-locked` across three synchronized files:
+All endpoints live under `/api` and are synchronized across three files:
 1. [`contracts/openapi.yaml`](contracts/openapi.yaml)
 2. [`backend/app/contracts/schemas.py`](backend/app/contracts/schemas.py)
 3. [`frontend/src/contracts/api.ts`](frontend/src/contracts/api.ts)
+
+> **Contract Version Note (`1.0.0-locked` → `1.1.0-cookie-auth`):** `POST /api/auth/login` and `POST /api/auth/refresh` were upgraded to transport access and refresh tokens exclusively via `HttpOnly` cookies (`mednexus_access`, `mednexus_refresh`) plus a double-submit `mednexus_csrf` cookie, returning `{ authenticated: true, token_type: "cookie", user }` without exposing raw access JWTs in JSON responses.
 
 Core invariants enforced by contract:
 - **Mutually exclusive stock buckets** (`expired → quarantined → reserved → unverified → usable`): `usable >= 0` and `sum(all_buckets) == on_hand`.
@@ -69,38 +71,38 @@ Core invariants enforced by contract:
 All seeded accounts use password `DemoPass123!`:
 - `coordinator@mednexus.demo` — `network_coordinator` (network-wide read/coordination)
 - `approver@mednexus.demo` — `administrator` (network-wide approvals & verification)
-- `pharmacist.sahyadri@mednexus.demo` — `pharmacist` (scoped to Sahyadri Metro General Hospital)
+- `pharmacist.sahyadri@mednexus.demo` — `pharmacist` (scoped to Deccan Metro General Hospital)
 - `procurement.chakan@mednexus.demo` — `procurement_officer` (scoped to Chakan Central Medical Warehouse)
 - `pharmacist.aundh@mednexus.demo` — `pharmacist` (scoped to Aundh Community Hospital)
 
-### Implemented API Endpoints (Phases 1–5)
-- `GET /api/health` — service, DB readiness, and AI mode (`deterministic`)
-- `POST /api/auth/login` & `GET /api/auth/me` — JWT auth and facility-scoped memberships
+### Implemented API Endpoints
+- `GET /api/health` — service, DB readiness, contract version, and AI mode (`deterministic`)
+- `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me` — `HttpOnly` cookie sessions (`SameSite=Lax`, `Secure` in production), double-submit `X-CSRF-Token` middleware, PostgreSQL-backed refresh token rotation with family-wide reuse detection, server-side logout revocation, and multi-worker PostgreSQL login rate limiting
 - `GET /api/facilities` — facility-scoped geographic discovery list with simulated Pune coordinates, Phase 2 reconciled usable stock, risk levels, and filters (`facility_type`, `medicine_id`, `risk_level`, `search`)
 - `GET /api/facilities/{facility_id}` — facility detail drawer payload with per-medicine mutually exclusive `StockBuckets`, days-of-cover, verification freshness, and expiring batch count
 - `GET /api/medicines` — canonical medicine catalogue
-- `GET /api/inventory` — paginated batch inventory with mutually exclusive `StockBuckets` (`facility_id`, `medicine_id`, `status`, `verified`, `expiring_within_days`, `search`)
+- `GET /api/inventory` — SQL-paginated batch inventory with full-dataset mutually exclusive `StockBuckets` (`facility_id`, `medicine_id`, `status`, `verified`, `expiring_within_days`, `search`, `page`, `page_size`)
 - `POST /api/inventory/batches/{batch_id}/verify` — pharmacist/admin physical verification with explicit discrepancy adjustment & audit event
 - `GET /api/inventory/batches/{batch_id}/movements` — batch stock movement history
-- `GET /api/shortages` — deterministic days-of-cover, lead-time/safety-buffer risk levels, and explicit `no_consumption`/`insufficient_data` states
+- `GET /api/shortages` — single-query SQL-paginated deterministic days-of-cover, lead-time/safety-buffer risk levels, and explicit `no_consumption`/`insufficient_data` states (`page`, `page_size`)
 - `GET /api/matching/sources` — deterministic constrained supply source discovery returning ranked `eligible_sources` and explained `excluded_sources`
 - `POST /api/simulations` — strictly non-mutating disruption simulator (`demand_spike`, `supplier_delay`, `batch_recall`) with before/after deltas and hypothetical recovery recommendations
-- `GET /api/transfers` & `GET /api/transfers/{transfer_id}` — facility-scoped transfer queue, batch reservations, and audit-derived lifecycle timeline
+- `GET /api/transfers` & `GET /api/transfers/{transfer_id}` — SQL-paginated facility-scoped transfer queue (`page`, `page_size`), batch reservations, and audit-derived lifecycle timeline
 - `POST /api/transfers` — create a transfer request (supports `Idempotency-Key`; recalculates authoritative eligibility server-side; never deducts stock)
-- `POST /api/transfers/{transfer_id}/approve` — donor-side approval (supports `Idempotency-Key`; locks source batches `FOR UPDATE` in FEFO order and creates active reservations atomically)
+- `POST /api/transfers/{transfer_id}/approve` — donor-side approval (supports `Idempotency-Key` + SHA-256 payload hash; locks source batches `FOR UPDATE` in FEFO order and creates active reservations atomically)
 - `POST /api/transfers/{transfer_id}/reject` — donor-side rejection with explicit reason
-- `POST /api/transfers/{transfer_id}/dispatch` — donor-side full dispatch (deducts source `on_hand` and fulfills reservation; **never** increases recipient inventory)
-- `POST /api/transfers/{transfer_id}/receive` — recipient-side verified receipt (reconciles only confirmed `received_qty` into recipient inventory while preserving source batch number & expiry provenance)
-- `GET /api/audit` — facility-scoped immutable audit event trail
-- `POST /api/summaries` — optional deterministic template summary of pre-computed facts (zero-LLM default, cached, RBAC-scoped)
+- `POST /api/transfers/{transfer_id}/dispatch` — donor-side full dispatch (supports `Idempotency-Key` + SHA-256 payload hash; deducts source `on_hand` and fulfills reservation; **never** increases recipient inventory)
+- `POST /api/transfers/{transfer_id}/receive` — recipient-side verified receipt (supports `Idempotency-Key` + SHA-256 payload hash; reconciles only confirmed `received_qty` into recipient inventory while preserving source batch number & expiry provenance)
+- `GET /api/audit` — SQL-paginated facility-scoped immutable audit event trail
+- `POST /api/summaries` — optional deterministic template summary of pre-computed facts (zero-LLM default, bounded TTL+LRU cache keyed by full authorization scope)
 
-### Transfer Lifecycle, RBAC & Golden-Path Demo (Phase 5)
+### Transfer Lifecycle, RBAC & Golden-Path Demo
 - **State Machine:** `requested → approved → dispatched → received` (or `requested → rejected`). Every transition is validated server-side and writes an atomic `AuditEvent` in the same database transaction.
 - **Role Boundaries:**
   - Recipient-side (`pharmacist`, `procurement_officer`, `network_coordinator`, `administrator`) creates transfer requests for their facility.
   - Donor-side (`pharmacist`, `procurement_officer`, `administrator`) approves/rejects and dispatches (non-admin requesters cannot self-approve).
   - Recipient-side (`pharmacist`, `procurement_officer`, `administrator`) confirms verified receipt.
-- **Idempotency:** `POST /api/transfers` and `POST /api/transfers/{id}/approve` honor `Idempotency-Key` backed by unique database constraints; identical replays return the existing transfer cleanly while reusing a key with a different payload returns `409 IDEMPOTENCY_KEY_CONFLICT`.
+- **Idempotency:** All four state-mutating transfer endpoints (`create`, `approve`, `dispatch`, `receive`) enforce PostgreSQL-backed `Idempotency-Key` + payload hash validation; identical replays return the original transfer cleanly while payload mismatches or cross-transfer key reuse return `409 IDEMPOTENCY_KEY_CONFLICT`.
 - **Golden-Path Demo:** Sign in as `pharmacist.sahyadri@mednexus.demo` (`DemoPass123!`) → open **Supply Matching** → request 85 pens of Insulin Glargine from **Chakan Central Medical Warehouse** → sign in as `procurement.chakan@mednexus.demo` → open **Transfers**, **Approve & Reserve Stock**, then **Record Dispatch** → sign back in as `pharmacist.sahyadri@mednexus.demo` → **Confirm Receipt & Reconcile Stock** and inspect the audit timeline.
 
 ### Supply Matching & Disruption Simulator (Phase 4)

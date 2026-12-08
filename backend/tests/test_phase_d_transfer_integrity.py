@@ -39,7 +39,8 @@ from app.modules.transfers.service import (
     dispatch_transfer,
     receive_transfer,
 )
-from app.seed import DEMO_PASSWORD, det_uuid, seed_database
+from app.seed import det_uuid, seed_database
+from tests.auth_helpers import login_cookie_headers
 
 
 @pytest.fixture(autouse=True)
@@ -65,9 +66,7 @@ def _load_ctx(db: Session, email: str) -> AuthContext:
 
 
 def _login(client: TestClient, email: str) -> dict[str, str]:
-    resp = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return login_cookie_headers(client, email)
 
 
 def test_full_lifecycle_idempotency_replay_payload_conflict_and_cross_transfer_conflict(

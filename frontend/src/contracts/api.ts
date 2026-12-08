@@ -7,7 +7,7 @@
  *   3. frontend/src/contracts/api.ts
  */
 
-export const API_CONTRACT_VERSION = "1.0.0-locked" as const;
+export const API_CONTRACT_VERSION = "1.1.0-cookie-auth" as const;
 
 export const API_ROUTES = {
   health: "/api/health",
@@ -120,8 +120,8 @@ export interface UserProfile {
 }
 
 export interface LoginResponse {
-  access_token: string;
-  token_type: "bearer";
+  authenticated: boolean;
+  token_type: "cookie";
   user: UserProfile;
 }
 

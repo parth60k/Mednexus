@@ -67,8 +67,8 @@ describe("Phase 6 Product Integration: Routing, Overview, Inventory, Shortages, 
 
   it("signs in, renders live Overview KPIs, and signs out cleanly", async () => {
     vi.spyOn(apiClient, "login").mockResolvedValue({
-      access_token: "jwt-123",
-      token_type: "bearer",
+      authenticated: true,
+      token_type: "cookie",
       user: PHARMACIST_USER,
     });
     vi.spyOn(apiClient, "getFacilities").mockResolvedValue({

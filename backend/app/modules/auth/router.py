@@ -73,8 +73,8 @@ def login(
 
     login_rate_limiter.record_success(db, client_ip, email)
     ctx = AuthContext(user=user, memberships=list(user.memberships))
-    token = issue_session(db, response, user_id=user.id, email=user.email)
-    return LoginResponse(access_token=token, token_type="bearer", user=ctx.to_user_profile())
+    issue_session(db, response, user_id=user.id, email=user.email)
+    return LoginResponse(authenticated=True, token_type="cookie", user=ctx.to_user_profile())
 
 
 @router.post("/refresh", response_model=LoginResponse)
@@ -84,8 +84,8 @@ def refresh(
     db: Session = Depends(get_db),
 ) -> LoginResponse:
     raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
-    token, ctx = rotate_refresh_session(db, response, raw_refresh)
-    return LoginResponse(access_token=token, token_type="bearer", user=ctx.to_user_profile())
+    _token, ctx = rotate_refresh_session(db, response, raw_refresh)
+    return LoginResponse(authenticated=True, token_type="cookie", user=ctx.to_user_profile())
 
 
 @router.post("/logout")

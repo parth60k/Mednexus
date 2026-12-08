@@ -15,7 +15,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-CONTRACT_VERSION = "1.0.0-locked"
+CONTRACT_VERSION = "1.1.0-cookie-auth"
 
 
 class ContractModel(BaseModel):
@@ -148,8 +148,8 @@ class UserProfile(ContractModel):
 
 
 class LoginResponse(ContractModel):
-    access_token: str
-    token_type: Literal["bearer"] = "bearer"
+    authenticated: bool = True
+    token_type: Literal["cookie"] = "cookie"
     user: UserProfile
 
 

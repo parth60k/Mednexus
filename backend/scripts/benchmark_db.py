@@ -309,7 +309,7 @@ def main() -> None:
         ("6_fac_17_batches", 6, 17, 0),
         ("100_fac_1k_batches", 100, 1_000, 500),
         ("1k_fac_10k_batches", 1_000, 10_000, 2_000),
-        ("1k_fac_100k_batches", 1_000, 100_000, 5_000),
+        ("1k_fac_100k_batches_20k_transfers", 1_000, 100_000, 20_000),
     ]
 
     report: dict[str, Any] = {"label": args.label, "scales": {}, "explain_100k": {}}
@@ -356,13 +356,37 @@ def main() -> None:
                 report["scales"][name] = metrics
                 print(f"[{args.label}] {name} (seed {seed_s}s):", json.dumps(metrics), flush=True)
 
-                if name == "1k_fac_100k_batches":
+                if name == "1k_fac_100k_batches_20k_transfers":
+                    # Sample a cursor row at offset 2500 for honest OFFSET vs keyset comparison
+                    cursor_row = db.execute(
+                        text(
+                            "SELECT expiry_date, batch_no, id FROM batches "
+                            "ORDER BY expiry_date ASC, batch_no ASC, id ASC OFFSET 2500 LIMIT 1"
+                        )
+                    ).one()
                     report["explain_100k"] = {
                         "inventory_network_page": _explain(
                             db,
                             "SELECT id, expiry_date, batch_no FROM batches "
                             "ORDER BY expiry_date ASC, batch_no ASC, id ASC LIMIT 25",
                             {},
+                        ),
+                        "inventory_deep_offset_2500": _explain(
+                            db,
+                            "SELECT id, expiry_date, batch_no FROM batches "
+                            "ORDER BY expiry_date ASC, batch_no ASC, id ASC OFFSET 2500 LIMIT 25",
+                            {},
+                        ),
+                        "inventory_keyset_after_2500": _explain(
+                            db,
+                            "SELECT id, expiry_date, batch_no FROM batches "
+                            "WHERE (expiry_date, batch_no, id) > (:ed, :bn, :bid) "
+                            "ORDER BY expiry_date ASC, batch_no ASC, id ASC LIMIT 25",
+                            {
+                                "ed": cursor_row[0],
+                                "bn": cursor_row[1],
+                                "bid": cursor_row[2],
+                            },
                         ),
                         "inventory_facility_page": _explain(
                             db,
@@ -371,42 +395,24 @@ def main() -> None:
                             "ORDER BY expiry_date ASC, batch_no ASC, id ASC LIMIT 25",
                             {"fid": dest_fac},
                         ),
-                        "transfers_all_page": _explain(
+                        "transfers_all_page_20k": _explain(
                             db,
                             "SELECT id, status, created_at FROM transfers "
                             "ORDER BY created_at DESC, id DESC LIMIT 50",
                             {},
                         ),
-                        "transfers_status_ordered_page": _explain(
+                        "transfers_status_ordered_page_20k": _explain(
                             db,
                             "SELECT id, status, created_at FROM transfers "
                             "WHERE status = 'approved' "
                             "ORDER BY created_at DESC, id DESC LIMIT 50",
                             {},
                         ),
-                        "transfers_facility_scoped_page": _explain(
+                        "refresh_token_hash_lookup": _explain(
                             db,
-                            "SELECT id, status, created_at FROM transfers "
-                            "WHERE source_facility_id = :fid OR destination_facility_id = :fid "
-                            "ORDER BY created_at DESC, id DESC LIMIT 50",
-                            {"fid": dest_fac},
-                        ),
-                        "matching_batches_by_med": _explain(
-                            db,
-                            "SELECT id, facility_id, on_hand FROM batches WHERE medicine_id = :mid",
-                            {"mid": ins_med},
-                        ),
-                        "consumptions_by_med": _explain(
-                            db,
-                            "SELECT facility_id, SUM(quantity_used), SUM(period_days) "
-                            "FROM consumptions WHERE medicine_id = :mid GROUP BY facility_id",
-                            {"mid": ins_med},
-                        ),
-                        "active_reservations_agg": _explain(
-                            db,
-                            "SELECT batch_id, COALESCE(SUM(quantity), 0) "
-                            "FROM reservations WHERE status = 'active' GROUP BY batch_id",
-                            {},
+                            "SELECT id, user_id, family_id, revoked_at FROM refresh_tokens "
+                            "WHERE token_hash = :th",
+                            {"th": "0" * 64},
                         ),
                     }
     finally:

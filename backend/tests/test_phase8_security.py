@@ -22,6 +22,7 @@ from app.main import app
 from app.modules.auth.rate_limit import login_rate_limiter
 from app.modules.auth.security import hash_password
 from app.seed import DEMO_PASSWORD, det_uuid, reset_database, seed_database
+from tests.auth_helpers import login_access_cookie
 
 
 @pytest.fixture(autouse=True)
@@ -37,9 +38,7 @@ def client() -> TestClient:
 
 
 def _login(client: TestClient, email: str, password: str = DEMO_PASSWORD) -> str:
-    resp = client.post("/api/auth/login", json={"email": email, "password": password})
-    assert resp.status_code == 200, resp.text
-    return str(resp.json()["access_token"])
+    return login_access_cookie(client, email, password)
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +128,8 @@ def test_postgres_multi_worker_rate_limit_and_sliding_window_recovery(client: Te
 
     recovered = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
     assert recovered.status_code == 200
-    assert "access_token" in recovered.json()
+    assert recovered.json()["authenticated"] is True
+    assert "access_token" not in recovered.json()
 
 
 def test_login_non_disclosure_and_no_password_echo_in_422(client: TestClient) -> None:

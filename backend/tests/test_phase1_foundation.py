@@ -9,6 +9,7 @@ from app.contracts.schemas import StockBuckets
 from app.db.session import SessionLocal
 from app.main import app
 from app.seed import DEMO_PASSWORD, det_uuid, seed_database
+from tests.auth_helpers import login_access_cookie
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -23,9 +24,7 @@ def client() -> TestClient:
 
 
 def _login(client: TestClient, email: str, password: str = DEMO_PASSWORD) -> str:
-    resp = client.post("/api/auth/login", json={"email": email, "password": password})
-    assert resp.status_code == 200, resp.text
-    return str(resp.json()["access_token"])
+    return login_access_cookie(client, email, password)
 
 
 def test_health_endpoint_connected(client: TestClient) -> None:
@@ -34,7 +33,7 @@ def test_health_endpoint_connected(client: TestClient) -> None:
     body = resp.json()
     assert body["status"] == "ok"
     assert body["database"] == "connected"
-    assert body["api_version"] == "1.0.0-locked"
+    assert body["api_version"] == "1.1.0-cookie-auth"
     assert body["simulated_data"] is True
     assert body["ai_mode"] == "deterministic"
 

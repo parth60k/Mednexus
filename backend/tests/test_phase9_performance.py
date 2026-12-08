@@ -32,6 +32,7 @@ from app.modules.summaries.service import (
     summary_cache,
 )
 from app.seed import DEMO_PASSWORD, det_uuid, seed_database
+from tests.auth_helpers import login_cookie_headers
 
 
 @pytest.fixture()
@@ -48,9 +49,7 @@ def client() -> TestClient:
 
 
 def _login(client: TestClient, email: str, password: str = DEMO_PASSWORD) -> dict[str, str]:
-    resp = client.post("/api/auth/login", json={"email": email, "password": password})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return login_cookie_headers(client, email, password)
 
 
 def _make_ctx(db: Session, email: str) -> AuthContext:

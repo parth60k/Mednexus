@@ -31,16 +31,15 @@ from app.modules.matching.service import (
     evaluate_supply_sources_from_snapshot,
 )
 from app.modules.shortages.service import compute_shortage_assessment
-from app.seed import DEMO_PASSWORD, det_uuid, seed_database
+from app.seed import det_uuid, seed_database
+from tests.auth_helpers import login_cookie_headers
 
 TODAY = date(2026, 12, 8)
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
 
 
 def _login(client: TestClient, email: str) -> dict[str, str]:
-    resp = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return login_cookie_headers(client, email)
 
 
 # ---------------------------------------------------------------------------
@@ -451,3 +450,74 @@ def test_e2e_golden_path_and_all_failure_paths() -> None:
         )
         assert dispatch_mv is not None and dispatch_mv >= 1
         assert receipt_mv is not None and receipt_mv >= 1
+
+
+def test_deterministic_seed_inventory_edge_cases_and_expiry_boundaries() -> None:
+    """Verify negative/zero rejection and exact expiry-margin boundaries deterministically."""
+    import random
+
+    rng = random.Random(2026)
+
+    # Negative on_hand and negative active_reserved_qty must raise ValueError
+    try:
+        classify_batch_buckets(
+            on_hand=-1, expiry_date=TODAY + timedelta(days=30), status="active", verified_at=NOW
+        )
+        raise AssertionError("Expected ValueError for negative on_hand")
+    except ValueError:
+        pass
+
+    try:
+        classify_batch_buckets(
+            on_hand=10,
+            expiry_date=TODAY + timedelta(days=30),
+            status="active",
+            verified_at=NOW,
+            active_reserved_qty=-1,
+        )
+        raise AssertionError("Expected ValueError for negative active_reserved_qty")
+    except ValueError:
+        pass
+
+    # Exact expiry boundaries: today == expired; +13d == transit window excluded; +14d == eligible
+    for delta, expected_ok in [(0, False), (13, False), (14, True)]:
+        b = classify_batch_buckets(
+            on_hand=50,
+            expiry_date=TODAY + timedelta(days=delta),
+            status="active",
+            verified_at=NOW,
+            as_of_date=TODAY,
+        )
+        ok, _ = evaluate_batch_eligibility(
+            expiry_date=TODAY + timedelta(days=delta),
+            status="active",
+            verified_at=NOW,
+            buckets=b,
+            as_of_date=TODAY,
+        )
+        assert ok is expected_ok
+
+    # Deterministic randomized reconciliation over 100 generated batch scenarios
+    for _ in range(100):
+        oh = rng.randint(0, 5000)
+        off = rng.randint(-60, 365)
+        st_val = rng.choice([s.value for s in BatchStatus])
+        ver = NOW if rng.random() > 0.25 else None
+        can_res = oh > 0 and off > 0 and st_val not in ("quarantined", "recalled")
+        res_q = rng.randint(0, oh) if can_res else 0
+        buckets = classify_batch_buckets(
+            on_hand=oh,
+            expiry_date=TODAY + timedelta(days=off),
+            status=st_val,
+            verified_at=ver,
+            active_reserved_qty=res_q,
+            as_of_date=TODAY,
+        )
+        assert (
+            buckets.expired
+            + buckets.quarantined
+            + buckets.reserved
+            + buckets.unverified
+            + buckets.usable
+            == oh
+        )

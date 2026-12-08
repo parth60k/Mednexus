@@ -51,11 +51,21 @@ def test_login_sets_httponly_samesite_cookies_and_production_enforces_secure() -
         json={"email": "pharmacist.sahyadri@mednexus.demo", "password": DEMO_PASSWORD},
     )
     assert resp.status_code == 200
+    body = resp.json()
+    assert "access_token" not in body
+    assert "eyJ" not in resp.text
+    assert body["authenticated"] is True
+    assert body["token_type"] == "cookie"
+
     set_cookies = resp.headers.get_list("set-cookie")
     joined = "\n".join(set_cookies).lower()
-    assert f"{ACCESS_COOKIE_NAME}=" in joined and "httponly" in joined
-    assert f"{REFRESH_COOKIE_NAME}=" in joined and "samesite=lax" in joined
-    assert f"{CSRF_COOKIE_NAME}=" in joined
+    assert f"{ACCESS_COOKIE_NAME}=" in joined and "httponly" in joined and "path=/api" in joined
+    assert (
+        f"{REFRESH_COOKIE_NAME}=" in joined
+        and "samesite=lax" in joined
+        and "path=/api/auth" in joined
+    )
+    assert f"{CSRF_COOKIE_NAME}=" in joined and "path=/" in joined
 
     # Cookie-authenticated GET /api/auth/me works with NO Authorization header
     me = client.get("/api/auth/me")
@@ -116,9 +126,11 @@ def test_refresh_rotation_reuse_detection_expiry_and_logout_revocation() -> None
     csrf_1 = client.cookies.get(CSRF_COOKIE_NAME)
     assert old_refresh and csrf_1
 
-    # 1. Valid refresh rotates token
+    # 1. Valid refresh rotates token and NEVER exposes access JWT in JSON
     r_ref = client.post("/api/auth/refresh", headers={CSRF_HEADER_NAME: csrf_1})
     assert r_ref.status_code == 200
+    assert "access_token" not in r_ref.json()
+    assert "eyJ" not in r_ref.text
     new_refresh = client.cookies.get(REFRESH_COOKIE_NAME)
     csrf_2 = client.cookies.get(CSRF_COOKIE_NAME)
     assert new_refresh and new_refresh != old_refresh and csrf_2
@@ -171,6 +183,15 @@ def test_refresh_rotation_reuse_detection_expiry_and_logout_revocation() -> None
     assert saved_refresh and csrf_3
     out = client3.post("/api/auth/logout", headers={CSRF_HEADER_NAME: csrf_3})
     assert out.status_code == 200
+    # Verify cookie deletion uses matching paths for access, refresh, and csrf cookies
+    del_cookies = "\n".join(out.headers.get_list("set-cookie")).lower()
+    assert f"{ACCESS_COOKIE_NAME}=" in del_cookies and "path=/api" in del_cookies
+    assert f"{REFRESH_COOKIE_NAME}=" in del_cookies and "path=/api/auth" in del_cookies
+    assert f"{CSRF_COOKIE_NAME}=" in del_cookies and "path=/" in del_cookies
+
+    # Cross-origin preflight/request from untrusted origin must not receive ACAO header
+    cors_evil = client3.get("/api/health", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in {k.lower() for k in cors_evil.headers}
 
     # Re-presenting the logged-out refresh token fails 401
     replay_out = TestClient(app)
