@@ -228,7 +228,7 @@ export function TransfersPage({ token, user, initialTransferId = null }: Transfe
                 >
                   Previous
                 </button>
-                <span className="facility-meta">
+                <span className="facility-meta" aria-live="polite">
                   Page {page} of {Math.max(1, Math.ceil(total / pageSize))}
                 </span>
                 <button

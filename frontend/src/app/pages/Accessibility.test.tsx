@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -277,5 +277,44 @@ describe("Phase F Automated axe-core Accessibility Suite (All 10 Major Screens)"
     );
     await waitFor(() => expect(apiClient.getAuditEvents).toHaveBeenCalled());
     await expectNoAxeViolations(container);
+  });
+
+  it("11. Keyboard & screen-reader semantics: Escape closes drawer, listbox selection & login form error alert", async () => {
+    // 1. Login form accessible labels & error announcement via role="alert"
+    vi.spyOn(apiClient, "login").mockRejectedValue(new Error("Invalid credentials"));
+    const { unmount } = render(
+      <MemoryRouter>
+        <LoginPanel onAuthenticated={vi.fn()} />
+      </MemoryRouter>,
+    );
+    const emailInput = screen.getByLabelText(/Email/i);
+    const passInput = screen.getByLabelText(/Password/i);
+    fireEvent.change(emailInput, { target: { value: "bad@mednexus.demo" } });
+    fireEvent.change(passInput, { target: { value: "wrongpass" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Sign in$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+    unmount();
+
+    // 2. NetworkMapPage semantic facility listbox + Escape closes detail drawer
+    render(
+      <MemoryRouter>
+        <NetworkMapPage token="tok" />
+      </MemoryRouter>,
+    );
+    const optionBtn = await screen.findByRole("option", {
+      name: /Deccan Metro General Hospital/i,
+    });
+    fireEvent.click(optionBtn);
+    await waitFor(() => {
+      expect(optionBtn).toHaveAttribute("aria-selected", "true");
+    });
+    const closeBtn = await screen.findByRole("button", { name: /Close facility detail/i });
+    expect(closeBtn).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /Close facility detail/i })).not.toBeInTheDocument();
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { FacilityDetail } from "@contracts/api";
 import { AlertCircle, Clock, X } from "lucide-react";
 import { FacilityTypeBadge, StatusBadge } from "./StatusBadge";
@@ -10,6 +11,16 @@ export interface FacilityDrawerProps {
 }
 
 export function FacilityDrawer({ detail, loading, error, onClose }: FacilityDrawerProps) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
     <aside className="panel-card" aria-label="Selected facility details">
       <div className="panel-header">

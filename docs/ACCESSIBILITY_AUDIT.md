@@ -61,9 +61,29 @@ During live `axe-core` and manual keyboard inspection (remediated in commits `ec
 
 ---
 
-## 6. Honest Unresolved Limitations
+## 6. Forced-Colors, Focus Treatment & Dynamic Announcements
+
+- **Forced-Colors / Windows High Contrast (`@media (forced-colors: active)`):** Added explicit high-contrast border (`1px solid ButtonBorder`) and selected/focus outline (`Highlight`) rules in `frontend/src/styles/app.css` and `frontend/src/styles/public.css` so buttons, status badges, navigation links, facility options, inputs, and cards remain legible when forced colors are active.
+- **Visible Focus Indicators:** Upgraded `:focus-visible` outlines to `3px solid` with `2px` offset across both the authenticated application and the public landing page.
+- **Dynamic Screen-Reader Announcements:** Error states use `role="alert"`; loading states and action feedback use `role="status"`; pagination status indicators use `aria-live="polite"`.
+- **Automated Keyboard & Form-Error Verification (`Accessibility.test.tsx`):** Automated test #11 verifies accessible `<label>` associations on LoginPanel, `role="alert"` error announcement on invalid credentials, `role="option"` + `aria-selected="true"` on `FacilityList`, and `Escape` key dismissal of `FacilityDrawer`.
+
+---
+
+## 7. Manual Screen-Reader Testing Checklist (Not Yet Executed)
+
+> **Honest Status:** Manual human testing with NVDA, VoiceOver, and TalkBack has **not** been executed in this automated engineering environment. The checklist below must be executed by a human evaluator prior to claiming full WCAG 2.2 AA certification:
+
+| Platform / AT | Verification Steps |
+|---|---|
+| **NVDA + Firefox/Chrome (Windows)** | 1. Navigate `/` and `/login` using `Tab` / `H` / `D` landmarks; confirm single `<h1>` and `role="alert"` announcement on failed login. 2. On `/app/map`, use `Tab` and `Enter` on `FacilityList` options; confirm `selected` state announces, drawer opens, and `Escape` closes it. 3. Navigate Inventory, Shortages, and Transfers tables using `Ctrl+Alt+Arrows` and verify `<th>` header announcements and `aria-live="polite"` pagination updates. |
+| **VoiceOver + Safari (macOS / iOS)** | 1. Open Rotor (`VO+U`) on Overview, Shortages, and Transfers to verify clean Headings, Landmarks, and Form Controls lists. 2. Trigger Supply Matching and verify Eligible vs Excluded donor cards announce safety-stock figures and exclusion reasons without relying on color. 3. Confirm mobile menu and drawer usability at `390 × 844` on iOS VoiceOver swipe navigation. |
+| **TalkBack + Chrome (Android)** | 1. Swipe through `/login` and `/app/inventory` at `360 × 800`; confirm touch targets and horizontal table scrolling do not trap focus. 2. Complete Approve → Dispatch → Receive flow and confirm `role="status"` feedback is spoken after each action. |
+
+---
+
+## 8. Honest Unresolved Limitations
 
 Automated `axe-core` scans detect ~30–50% of WCAG 2.2 AA criteria and **do not** constitute a full manual WCAG 2.2 AA certification:
-1. **Assistive Technology User Testing:** Full end-to-end testing with live screen readers (NVDA on Windows, VoiceOver on macOS/iOS, TalkBack on Android) and dragon/voice-control software has not yet been performed by human assistive-tech evaluators.
+1. **Manual Assistive Technology Execution:** The NVDA / VoiceOver / TalkBack checklist in Section 7 has not yet been executed by human screen-reader evaluators.
 2. **Leaflet Map Pin Keyboard Ergonomics:** While `FacilityList` provides a complete keyboard-accessible alternative, Leaflet's internal map canvas and zoom controls retain third-party focus-order quirks typical of interactive slippy maps.
-3. **High-Contrast / Forced-Colors Mode:** Explicit `@media (forced-colors: active)` refinements for Windows High Contrast mode have not been exhaustively audited across every custom badge and border token.

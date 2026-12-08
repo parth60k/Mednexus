@@ -674,3 +674,39 @@ body {
     animation: none !important;
   }
 }
+
+/* Enhanced WCAG 2.2 AA visible focus indicator */
+.app-shell :focus-visible,
+.login-shell :focus-visible {
+  outline: 3px solid var(--app-focus, #0969da);
+  outline-offset: 2px;
+}
+
+/* Windows High Contrast / Forced Colors support */
+@media (forced-colors: active) {
+  .btn,
+  .btn--primary,
+  .app-nav-item,
+  .status-badge,
+  .facility-list-button,
+  .panel-card,
+  .med-card,
+  .mednexus-pin,
+  input,
+  select {
+    border: 1px solid ButtonBorder !important;
+    forced-color-adjust: auto;
+  }
+
+  .app-nav-item--active,
+  .facility-list-button--selected,
+  .mednexus-pin--selected {
+    outline: 2px solid Highlight !important;
+    outline-offset: 1px;
+  }
+
+  :focus-visible {
+    outline: 3px solid Highlight !important;
+    outline-offset: 2px;
+  }
+}
