@@ -22,7 +22,7 @@ import {
   Map as MapIcon,
   Package,
 } from "lucide-react";
-import { apiClient } from "./app/api/client";
+import { apiClient, getCsrfCookie } from "./app/api/client";
 import { LoginPanel } from "./app/components/LoginPanel";
 import { AuditLogPage } from "./app/pages/AuditLogPage";
 import { InventoryPage } from "./app/pages/InventoryPage";
@@ -33,8 +33,6 @@ import { SimulatorPage } from "./app/pages/SimulatorPage";
 import { SupplyMatchingPage } from "./app/pages/SupplyMatchingPage";
 import { TransfersPage } from "./app/pages/TransfersPage";
 import { LandingPage } from "./public/LandingPage";
-
-const TOKEN_STORAGE_KEY = "mednexus_access_token";
 
 const ROUTE_TITLES: Record<string, string> = {
   "/app/overview": "Operational Overview",
@@ -124,33 +122,23 @@ function MatchingRouteWrapper({ token }: { token: string }) {
 
 export function AppRoutes() {
   const navigate = useNavigate();
-  const [token, setToken] = useState<string | null>(() =>
-    typeof window !== "undefined" ? sessionStorage.getItem(TOKEN_STORAGE_KEY) : null,
-  );
+  // Never persist bearer JWTs in sessionStorage/localStorage; auth uses HttpOnly cookies.
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [restoring, setRestoring] = useState<boolean>(Boolean(token));
+  const [restoring, setRestoring] = useState<boolean>(() => getCsrfCookie() !== null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) {
-      setRestoring(false);
-      return;
-    }
-    if (user) {
-      setRestoring(false);
+    if (user || !restoring) {
       return;
     }
     let active = true;
-    setRestoring(true);
     apiClient
-      .getMe(token)
+      .getMe()
       .then((profile) => {
         if (active) setUser(profile);
       })
       .catch(() => {
         if (active) {
-          sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-          setToken(null);
           setUser(null);
           setSessionNotice("Your session has expired. Please sign in again.");
         }
@@ -161,12 +149,10 @@ export function AppRoutes() {
     return () => {
       active = false;
     };
-  }, [token, user]);
+  }, [restoring, user]);
 
   useEffect(() => {
     const onUnauthorized = () => {
-      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-      setToken(null);
       setUser(null);
       setSessionNotice("Your session has expired. Please sign in again.");
       navigate("/login", { replace: true });
@@ -176,22 +162,21 @@ export function AppRoutes() {
   }, [navigate]);
 
   const handleAuthenticated = (session: LoginResponse) => {
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, session.access_token);
-    setToken(session.access_token);
     setUser(session.user);
+    setRestoring(false);
     setSessionNotice(null);
     navigate("/app/overview", { replace: true });
   };
 
   const handleSignOut = () => {
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    setToken(null);
+    void apiClient.logout().catch(() => undefined);
     setUser(null);
+    setRestoring(false);
     setSessionNotice("Signed out cleanly.");
     navigate("/login", { replace: true });
   };
 
-  const isAuthenticated = Boolean(token && user);
+  const isAuthenticated = Boolean(user);
 
   return (
     <Routes>
@@ -215,7 +200,7 @@ export function AppRoutes() {
                 Restoring authenticated session...
               </div>
             </main>
-          ) : isAuthenticated && token && user ? (
+          ) : isAuthenticated && user ? (
             <AppShell user={user} onSignOut={handleSignOut} />
           ) : (
             <Navigate to="/login" replace />
@@ -223,20 +208,20 @@ export function AppRoutes() {
         }
       >
         <Route index element={<Navigate to="/app/overview" replace />} />
-        <Route path="overview" element={<OverviewPage token={token ?? ""} />} />
-        <Route path="map" element={<NetworkMapPage token={token ?? ""} />} />
+        <Route path="overview" element={<OverviewPage token="" />} />
+        <Route path="map" element={<NetworkMapPage token="" />} />
         <Route
           path="inventory"
-          element={user ? <InventoryPage token={token ?? ""} user={user} /> : null}
+          element={user ? <InventoryPage token="" user={user} /> : null}
         />
-        <Route path="shortages" element={<ShortagesPage token={token ?? ""} />} />
-        <Route path="matching" element={<MatchingRouteWrapper token={token ?? ""} />} />
-        <Route path="simulator" element={<SimulatorPage token={token ?? ""} />} />
+        <Route path="shortages" element={<ShortagesPage token="" />} />
+        <Route path="matching" element={<MatchingRouteWrapper token="" />} />
+        <Route path="simulator" element={<SimulatorPage token="" />} />
         <Route
           path="transfers"
-          element={user ? <TransfersRouteWrapper token={token ?? ""} user={user} /> : null}
+          element={user ? <TransfersRouteWrapper token="" user={user} /> : null}
         />
-        <Route path="audit" element={<AuditLogPage token={token ?? ""} />} />
+        <Route path="audit" element={<AuditLogPage token="" />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

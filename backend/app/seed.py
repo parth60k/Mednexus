@@ -23,6 +23,7 @@ from app.db.models import (
     FacilityMembership,
     LoginAttempt,
     Medicine,
+    RefreshToken,
     Reservation,
     StockMovement,
     Transfer,
@@ -49,6 +50,7 @@ def _assert_not_production(action: str) -> None:
 
 def reset_database(db: Session) -> None:
     _assert_not_production("Destructive database reset")
+    db.execute(delete(RefreshToken))
     db.execute(delete(LoginAttempt))
     db.execute(delete(AuditEvent))
     db.execute(delete(Reservation))

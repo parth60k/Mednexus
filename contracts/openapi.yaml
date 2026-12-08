@@ -84,6 +84,39 @@ paths:
         "401":
           $ref: "#/components/responses/UnauthorizedError"
 
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate HttpOnly refresh token and issue fresh session cookies
+      responses:
+        "200":
+          description: Rotated session credentials and HttpOnly cookies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke refresh token family server-side and clear HttpOnly session cookies
+      responses:
+        "200":
+          description: Session revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+
   /api/medicines:
     get:
       tags: [Inventory]

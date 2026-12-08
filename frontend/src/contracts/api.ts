@@ -12,6 +12,8 @@ export const API_CONTRACT_VERSION = "1.0.0-locked" as const;
 export const API_ROUTES = {
   health: "/api/health",
   login: "/api/auth/login",
+  refresh: "/api/auth/refresh",
+  logout: "/api/auth/logout",
   me: "/api/auth/me",
   medicines: "/api/medicines",
   facilities: "/api/facilities",

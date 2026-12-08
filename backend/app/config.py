@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     jwt_issuer: str = "mednexus-api"
     jwt_audience: str = "mednexus-client"
     jwt_access_token_expire_minutes: int = 480
+    jwt_refresh_token_expire_days: int = 7
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     login_rate_limit_max_attempts: int = 10
     login_rate_limit_window_seconds: int = 300
@@ -88,6 +90,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.app_env.lower() == "production"
 
     @property
     def ai_mode(self) -> Literal["deterministic", "llm_enabled"]:

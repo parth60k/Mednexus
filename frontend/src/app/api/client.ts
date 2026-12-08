@@ -32,6 +32,47 @@ import { API_ROUTES } from "@contracts/api";
 const RAW_BASE = import.meta.env.VITE_API_BASE_URL as string | undefined;
 const API_ORIGIN = RAW_BASE ? RAW_BASE.replace(/\/api\/?$/, "") : "";
 
+const CSRF_COOKIE_NAME = "mednexus_csrf";
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function getCsrfCookie(): string | null {
+  if (typeof document === "undefined") return null;
+  const cookies = document.cookie ? document.cookie.split(";") : [];
+  for (const raw of cookies) {
+    const idx = raw.indexOf("=");
+    if (idx < 0) continue;
+    const name = raw.slice(0, idx).trim();
+    if (name === CSRF_COOKIE_NAME) {
+      return decodeURIComponent(raw.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+let inFlightRefresh: Promise<boolean> | null = null;
+
+async function attemptCookieRefresh(): Promise<boolean> {
+  if (inFlightRefresh) return inFlightRefresh;
+  inFlightRefresh = (async () => {
+    try {
+      const headers = new Headers({ Accept: "application/json" });
+      const csrf = getCsrfCookie();
+      if (csrf) headers.set("X-CSRF-Token", csrf);
+      const res = await fetch(`${API_ORIGIN}${API_ROUTES.refresh}`, {
+        method: "POST",
+        credentials: "include",
+        headers,
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+  return inFlightRefresh;
+}
+
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
@@ -47,7 +88,9 @@ async function requestJson<T>(
   path: string,
   options: RequestInit = {},
   token?: string | null,
+  _retriedAfterRefresh = false,
 ): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
   if (options.body && !headers.has("Content-Type")) {
@@ -56,11 +99,32 @@ async function requestJson<T>(
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
+  if (UNSAFE_METHODS.has(method) && !headers.has("X-CSRF-Token")) {
+    const csrf = getCsrfCookie();
+    if (csrf) {
+      headers.set("X-CSRF-Token", csrf);
+    }
+  }
 
   const response = await fetch(`${API_ORIGIN}${path}`, {
     ...options,
+    credentials: "include",
     headers,
   });
+
+  if (
+    response.status === 401 &&
+    !_retriedAfterRefresh &&
+    path !== API_ROUTES.login &&
+    path !== API_ROUTES.refresh &&
+    path !== API_ROUTES.logout &&
+    getCsrfCookie() !== null
+  ) {
+    const refreshed = await attemptCookieRefresh();
+    if (refreshed) {
+      return requestJson<T>(path, options, token, true);
+    }
+  }
 
   if (!response.ok) {
     let code = "REQUEST_FAILED";
@@ -74,7 +138,12 @@ async function requestJson<T>(
     } catch {
       // keep default safe error message
     }
-    if (response.status === 401 && token && typeof window !== "undefined") {
+    if (
+      response.status === 401 &&
+      path !== API_ROUTES.login &&
+      (Boolean(token) || getCsrfCookie() !== null) &&
+      typeof window !== "undefined"
+    ) {
       window.dispatchEvent(new CustomEvent("mednexus:unauthorized"));
     }
     throw new ApiClientError(response.status, code, message);
@@ -98,7 +167,19 @@ export const apiClient = {
     });
   },
 
-  getMe(token: string): Promise<UserProfile> {
+  refresh(): Promise<LoginResponse> {
+    return requestJson<LoginResponse>(API_ROUTES.refresh, {
+      method: "POST",
+    });
+  },
+
+  logout(): Promise<{ status: string }> {
+    return requestJson<{ status: string }>(API_ROUTES.logout, {
+      method: "POST",
+    });
+  },
+
+  getMe(token?: string): Promise<UserProfile> {
     return requestJson<UserProfile>(API_ROUTES.me, { method: "GET" }, token);
   },
 

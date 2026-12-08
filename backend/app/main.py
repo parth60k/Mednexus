@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
 import re
 import uuid
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.contracts.schemas import CONTRACT_VERSION, HealthResponse
@@ -45,10 +47,11 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-CSRF-Token"],
     )
 
     request_id_pattern = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+    unsafe_methods = {"POST", "PUT", "PATCH", "DELETE"}
 
     @app.middleware("http")
     async def attach_security_and_request_headers(
@@ -57,6 +60,40 @@ def create_app() -> FastAPI:
         incoming_id = request.headers.get("X-Request-ID", "").strip()
         request_id = incoming_id if request_id_pattern.match(incoming_id) else str(uuid.uuid4())
         request.state.request_id = request_id
+
+        # Enforce double-submit CSRF verification for cookie-authenticated mutating requests
+        if (
+            request.method in unsafe_methods
+            and request.url.path.startswith(settings.api_prefix)
+            and request.url.path != f"{settings.api_prefix}/auth/login"
+            and not request.headers.get("Authorization", "").lower().startswith("bearer ")
+            and (
+                "mednexus_access" in request.cookies
+                or "mednexus_refresh" in request.cookies
+            )
+        ):
+            csrf_cookie = request.cookies.get("mednexus_csrf", "")
+            csrf_header = request.headers.get("X-CSRF-Token", "")
+            if not csrf_cookie or not csrf_header or not hmac.compare_digest(
+                csrf_cookie, csrf_header
+            ):
+                resp = JSONResponse(
+                    status_code=403,
+                    content={
+                        "error": {
+                            "code": "CSRF_VALIDATION_FAILED",
+                            "message": "Missing or invalid CSRF token.",
+                            "details": None,
+                            "request_id": request_id,
+                        }
+                    },
+                )
+                resp.headers["X-Request-ID"] = request_id
+                resp.headers["X-Content-Type-Options"] = "nosniff"
+                resp.headers["X-Frame-Options"] = "DENY"
+                resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                return resp
+
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"

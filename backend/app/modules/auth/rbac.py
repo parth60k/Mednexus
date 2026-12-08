@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import jwt
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -118,10 +118,17 @@ class AuthContext:
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> AuthContext:
-    if credentials is None or not credentials.credentials:
+    raw_token: str | None = None
+    if credentials is not None and credentials.credentials:
+        raw_token = credentials.credentials
+    else:
+        raw_token = request.cookies.get("mednexus_access")
+
+    if not raw_token:
         raise AppError(
             status_code=401,
             code="UNAUTHORIZED",
@@ -129,7 +136,7 @@ def get_current_user(
         )
 
     try:
-        payload = decode_access_token(credentials.credentials)
+        payload = decode_access_token(raw_token)
         user_id = UUID(str(payload["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise AppError(
